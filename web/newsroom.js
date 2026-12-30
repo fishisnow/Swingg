@@ -37,7 +37,7 @@ function lead(s, t, selected = false) {
       <small>${esc(s.source)}　·　${time(s.time)}</small>
       <b${title && !t ? ' lang="zh-Hans"' : ""}>${esc(t?.angle || title || s.title)}</b>
     </button>
-    <div class="lead-actions">${button("pass", "略过", "", "", s.id)}${button(t ? "produce-pick" : "produce", t ? "选用" : "用这条", "", "primary", s.id)}</div>
+    <div class="lead-actions">${button("pass", "略过", "", "", s.id)}${button(t ? "create-pick" : "create-lead", t ? "选用" : "用这条", "", "primary", s.id)}</div>
   </article>`;
 }
 function leadDetail(s, t) {
@@ -50,7 +50,7 @@ function leadDetail(s, t) {
     <p${summary && !t ? ' lang="zh-Hans"' : ""}>${esc(t?.value || summary || s.summary)}</p>
     ${summary && !t ? `<p class="feed-original">${esc(s.summary)}</p>` : ""}
     ${t ? `<div class="evidence"><b>待核实</b>　${esc(t.verify)}</div>` : ""}
-    <footer>${link(s)}${button(t ? "produce-pick" : "produce", t ? "选这个方向" : "用这条线索", "next", "primary", s.id)}</footer>
+    <footer>${link(s)}${button(t ? "create-pick" : "create-lead", t ? "选这个方向" : "用这条线索", "next", "primary", s.id)}</footer>
   </article>`;
 }
 const sourceName = (source) => source.customName || source.name;
@@ -86,7 +86,8 @@ export function threadScreen({ data, threadAt }) {
       <span>已分平台写稿　${drafts.length} 份</span>
       <span>${waiting ? `待确认 ${waiting} 份` : "这次写稿已处理完"}</span>
     </div>
-    <p>${esc(batch.report)}</p>
+    <p class="review">${esc(batch.report)}</p>
+    ${batch.chatId && data.chats.some(chat => chat.id === batch.chatId) ? button("chat", "继续创作", "next", "", batch.chatId) : ""}
     <div class="thread-drafts">${drafts.map((draft) => `<button class="entry" data-action="inspect" data-id="${esc(draft.id)}">
       ${icon(draft.platform)}<span class="grow"><b class="clip">${esc(draft.title || draft.body.split("\n")[0] || platforms[draft.platform])}</b>
       <small>${platforms[draft.platform]}</small></span>
@@ -132,7 +133,7 @@ export function newsroomScreen(state) {
   const { data, view, feedSource, topicId, expandedPicks, leadId } = state;
   const d = data.desk;
   const topics = availableTopics(d);
-  const busy = d.busy ? `<div class="busy-panel" role="status"><b>${esc(d.busy)}中</b><small>${d.busy === "分平台写稿" ? "完成后会打开这次写稿，供你审阅各平台初稿。" : "完成后会刷新当前列表。"}</small></div>` : "";
+  const busy = d.busy ? `<div class="busy-panel" role="status"><b>${esc(d.busy)}中</b><small>完成后会刷新当前列表。</small></div>` : "";
   const translating = d.translating ? `<small role="status">正在使用 Apple 翻译订阅内容…</small>` : "";
   const failure = d.sources.filter((s) => s.error).length;
   const status = `<small>${d.sources.length} 个订阅源　·　${d.checked ? time(d.checked) + " 更新" : "等待首次更新"}${failure ? "　·　" + failure + " 个源异常" : ""}</small>`;
@@ -215,7 +216,7 @@ export function newsroomScreen(state) {
   </section>`;
 }
 
-export function newsroomActions({ state, navigate, render, refresh }) {
+export function newsroomActions({ state, navigate, render, refresh, openCreation }) {
   const get = () => state.data.desk;
   const currentTopic = () => state.view === "desk" ? selectedTopic(get(), state.topicId) : undefined;
   const edits = new Map();
@@ -233,32 +234,19 @@ export function newsroomActions({ state, navigate, render, refresh }) {
     const id = state.account;
     if (get().busy) throw Error("请等待当前任务完成");
     get().busy =
-      { pitch: "评估选题", produce: "分平台写稿" }[action] || "更新订阅";
+      { pitch: "评估选题" }[action] || "更新订阅";
     redraw();
     try {
       const desk = await post(path(id), { action, ...values });
       if (state.account !== id) return;
       state.data.desk = desk;
       if (action === "pitch") state.expandedPicks = values.topicId || "";
-      if (action === "produce") {
-        edits.delete(id + "/" + (values.topicId || "") + "/" + values.id);
-        await refresh();
-        notify("初稿已完成，请在右侧审阅后确认");
-        if (state.account === id) {
-          const batch = state.data.desk.batches[0];
-          const first = batch?.drafts.map((draftId) => state.data.drafts.find((item) => item.id === draftId)).find(Boolean);
-          return navigate("thread", { threadAt: batch?.at || 0, draft: first || null, leadId: "", reviewOpen: true });
-        }
-      }
     } catch (e) {
       if (state.account === id) {
         get().busy = "";
         const scope = selectedTopic(get(), values.topicId) || get();
         scope.error = e.message;
-        if(action==="produce"&&!$("dialog").open){
-          modal("暂未完成写稿",`<p>${esc(e.message)}</p><p>已在本次会话保留方向和补充说明，可以重新选择这条线索。</p>`);
-          return;
-        }
+
       }
       throw e;
     } finally {
@@ -311,7 +299,7 @@ export function newsroomActions({ state, navigate, render, refresh }) {
     const editKey = state.account + "/" + (topic?.id || "") + "/" + id;
     if (!s) throw Error("线索已更新，请重新选择");
     modal(
-      "送入创作工厂",
+      "创建选题会话",
       (s.translation?.summary ? `<p lang="zh-Hans">${esc(s.translation.summary)}</p>` : "") +
       `<p>${esc(s.summary || s.title)}　${link(s)}</p>` +
         area("创作方向", "angle", edits.get(editKey)?.angle || t?.angle || s.translation?.title || s.title, "", 2) +
@@ -326,15 +314,15 @@ export function newsroomActions({ state, navigate, render, refresh }) {
           .map(([k, v]) => check(k, v, edits.get(editKey)?.platforms.includes(k) ?? true))
           .join("")}</div>` +
         disclosure(),
-      "开始写稿",
-      (data) => {
+      "开始创作",
+      async (data) => {
         const selected = Object.keys(platforms).filter((k) => data[k]);
         if (!selected.length || !data.angle.trim())
           throw Error("请填写方向并选择平台");
         if(data.notes.length>6000||data.angle.length>500)throw Error("方向最多 500 字，补充说明最多 6000 字");
         edits.set(editKey, {...data, platforms:selected});
-        $("dialog").close();
-        return run("produce", {
+        const account = state.account;
+        const { chat } = await post("newsroom/creation?personaId=" + encodeURIComponent(account), {
           id,
           topicId: topic?.id,
           sourceUrl: source?.url,
@@ -343,6 +331,10 @@ export function newsroomActions({ state, navigate, render, refresh }) {
           angle: data.angle,
           notes: data.notes,
         });
+        if (account !== state.account) return;
+        edits.delete(editKey);
+        $("dialog").close();
+        await openCreation(chat, "请先核实这条线索，建议合适的创作方向，并和我确认读者与内容形式。");
       },
     );
   }
@@ -444,7 +436,7 @@ export function newsroomActions({ state, navigate, render, refresh }) {
         },
       );
     },
-    produce: (id) => openDraft(id),
-    "produce-pick": (id) => openDraft(id, true),
+    "create-lead": (id) => openDraft(id),
+    "create-pick": (id) => openDraft(id, true),
   };
 }

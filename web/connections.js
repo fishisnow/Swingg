@@ -15,7 +15,16 @@ import {
   platforms,
 } from "./ui.js";
 
-const providers = { cursor: "Cursor", deepseek: "DeepSeek", openai: "OpenAI 兼容服务" };
+const providers = { cursor: "Cursor 订阅", deepseek: "DeepSeek API", openai: "自定义服务" };
+const providerLabel = (provider) => providers[provider] || provider;
+function tavilyStatus(status) {
+  if (!status) return "";
+  const keys = (status.keys || [])
+    .map((key) => `<div class="key-row"><code>${esc(key.mask)}</code><small>${esc(key.status)}</small></div>`)
+    .join("");
+  return `${keys || "<small>还没有配置 Tavily Key。</small>"}
+    <small>已保存 ${Number(status.savedCount) || 0} 个 Key${status.environmentCount ? `，环境变量另有 ${Number(status.environmentCount)} 个` : ""}。tavily_search 会自动轮换 Key，并在无效、限流或月度额度用尽时切换下一个。</small>`;
+}
 const names = {
   identity: "定位",
   style: "风格",
@@ -80,6 +89,7 @@ export function accountScreen(state) {
         const metrics = data.metrics.find((m) => m.platform === key);
         const label = b?.handle ? "@" + b.handle : b?.displayName;
         const detail = [
+          key === "xiaohongshu" ? "小红书 MCP" : "",
           label,
           b?.authStatus === "connected" ? "已授权" :
             b?.authStatus === "expired" ? "需要重新登录" : "未连接",
@@ -90,7 +100,7 @@ export function accountScreen(state) {
         const controls =
           key === "x"
             ? button("x", "管理", "next")
-            : button("qr", label || b?.lastVerifiedAt ? "重新连接" : "扫码连接", "next", "", key);
+            : button("qr", b?.authStatus === "connected" ? "检查连接" : "扫码连接", "next", "", key);
         return row(
           platforms[key],
           detail,
@@ -104,7 +114,7 @@ export function accountScreen(state) {
       ${row("X", "可交给 Grok Bot，也可使用已具备发帖工具的 Cursor CLI。", button("probe", "检测连接"))}
       <div id="probe" aria-live="polite"></div>
       ${row("公众号", "通过 MCP 保存草稿、提交发布和查看公众号内容。", button("wechat-library", "内容管理", "next"))}
-      ${row("小红书", "通过本机已登录的创作者账号发布图文笔记。", "")}
+      ${row("小红书", "通过本机 xiaohongshu-mcp 扫码授权并发布图文笔记。", "")}
     </div></section>`;
 }
 
@@ -113,14 +123,32 @@ export function settingsScreen(state) {
   const sections = { model: "写作模型", tools: "工具连接", skills: "创作技能", local: "本机环境" };
   let html;
   if (state.settings === "model") {
+    const usingCursor = s.provider === "cursor";
     html = `<div class="rows">
-      ${row("写作模型", providers[s.provider] || s.provider, button("provider", s.model, "down"))}
-      ${row("Cursor 订阅", "用于创作对话", button("cursor", "检查状态", "", "", "status"))}
+      ${row("写作模型", `${providerLabel(s.provider)} · ${s.model}`, button("provider", "配置", "down"))}
+      ${
+        usingCursor
+          ? `${row("Cursor 订阅", "当前写作模型来源，用于选题、精选和创作对话", button("cursor", "检查状态", "", "", "status"))}
       <div id="cursor-result"></div>
-      <div class="actions">${button("cursor", "登录 Cursor", "", "", "login")}${button("cursor", "查看可用模型", "", "", "models")}${button("cursor", "退出登录", "", "", "logout")}</div>
+      <div class="actions">${button("cursor", "登录 Cursor", "", "", "login")}${button("cursor", "查看可用模型", "", "", "models")}${button("cursor", "退出登录", "", "", "logout")}</div>`
+          : ""
+      }
     </div>`;
   } else if (state.settings === "tools") {
+    const tavily = state.data.integrations?.tavily;
+    const phoenix = state.data.integrations?.phoenix;
+    const tavilyCount = Number(tavily?.savedCount) || 0;
+    const tavilyEnv = Number(tavily?.environmentCount) || 0;
+    const tavilyDetail =
+      tavilyCount || tavilyEnv
+        ? [tavilyCount ? `已保存 ${tavilyCount} 个 Key` : "", tavilyEnv ? `环境变量 ${tavilyEnv} 个` : ""]
+            .filter(Boolean)
+            .join(" · ")
+        : "尚未配置 · 为创作 Agent 提供公开网页搜索";
+    const phoenixDetail = `${phoenix?.enabled ? "已启用" : "未启用"} · 项目 ${phoenix?.project || "swiftpost"}`;
     html = `<div class="rows">${row("X 发布", "通过 Grok Bot 或 Cursor CLI 交接稿件。", button("nav", "管理", "next", "", "accounts"), "x")}
+      ${row("Tavily 联网搜索", tavilyDetail, button("tavily", "管理", "next"), "search")}
+      ${row("Phoenix 追踪", phoenixDetail, button("phoenix", "管理", "next"), "radio")}
       ${mcpServers
         .filter((s) => s.id !== "x-official-mcp")
         .map((server) =>
@@ -137,7 +165,7 @@ export function settingsScreen(state) {
     html = `<div class="rows">${skills.map((s) => row(s.name, s.description, "", "spark")).join("")}</div>`;
   } else {
     html = `<div class="rows">${row("Python", pythonEnv.pythonExecutable, "")}
-      ${row("Playwright", pythonEnv.playwrightInstalled ? "已安装" : "小红书需要此组件。请在项目目录运行 npm run setup:social。", "")}
+      ${row("Playwright", pythonEnv.playwrightInstalled ? "已安装" : "渲染小红书图卡需要此组件。请在项目目录运行 npm run setup:social。", "")}
     </div>`;
   }
   return `<section class="sheet column"><h1>设置</h1>${tabs("settings-tab", sections, state.settings)}${html}</section>`;
@@ -150,26 +178,36 @@ export function connectionActions({ state, navigate, refresh, render }) {
   }
   async function settings(values) {
     if (!values.apiKey) delete values.apiKey;
-    await post("settings", values);
+    await post("settings", { ...values, modelImages: values.provider !== "cursor" && values.modelImages === "on" });
     await reload("已保存");
   }
   function provider() {
     const s = state.data.settings;
+    const usingCursor = s.provider === "cursor";
     modal(
       "写作模型",
-      choice("provider", providers, s.provider) +
-        input("模型", "model", s.model, "输入模型名称") +
-        `<div id="custom">${input("服务地址", "apiBaseUrl", s.apiBaseUrl)}${input("密钥", "apiKey", "", "留空保留已有密钥", "password")}</div>`,
+      `<label>模型来源${choice("provider", providers, s.provider)}</label>
+        <small id="provider-hint">${usingCursor ? "使用 Cursor 订阅授权，无需填写 API 地址和密钥。" : "使用自定义 API 服务，不使用 Cursor 订阅。"}</small>` +
+        input("模型", "model", s.model, usingCursor ? "auto，或输入 Cursor 模型 ID" : "输入模型名称") +
+        `<div id="custom">${input("服务地址", "apiBaseUrl", s.apiBaseUrl)}${input("密钥", "apiKey", "", "留空保留已有密钥", "password")}
+          <label class="switch"><input type="checkbox" name="modelImages" ${s.modelImages ? "checked" : ""}>自定义模型支持图片输入</label>
+        </div>`,
       "保存",
       settings,
     );
     const form = $("dialog").querySelector("form");
     const update = () => {
-      $("custom").hidden = form.elements.provider.value === "cursor";
+      const cursor = form.elements.provider.value === "cursor";
+      $("custom").hidden = cursor;
+      $("provider-hint").textContent = cursor
+        ? "使用 Cursor 订阅授权，无需填写 API 地址和密钥。"
+        : "使用自定义 API 服务，不使用 Cursor 订阅。";
+      form.elements.model.placeholder = cursor ? "auto，或输入 Cursor 模型 ID" : "输入模型名称";
     };
     update();
     form.elements.provider.onchange = () => {
       const next = form.elements.provider.value;
+      form.elements.modelImages.checked = next === s.provider && s.modelImages;
       form.elements.model.value =
         next === s.provider ? s.model : { cursor: "auto", deepseek: "deepseek-chat", openai: "" }[next];
       update();
@@ -189,6 +227,57 @@ export function connectionActions({ state, navigate, refresh, render }) {
         if (handle !== binding?.handle)
           await api("personas/" + state.account + "/bindings/x", "PATCH", { handle });
         await reload();
+      },
+    );
+  }
+  function tavily() {
+    const status = state.data.integrations?.tavily;
+    modal(
+      "Tavily 联网搜索",
+      `<p>为创作 Agent 提供公开网页搜索。支持多个 API Key 轮换，失效、限流或额度用尽时自动切换。</p>
+      <label>API Key 列表（每行一个，也支持逗号或分号批量粘贴）
+        <textarea id="tavily-keys" name="keys" rows="4" spellcheck="false" placeholder="tvly-..."></textarea>
+      </label>
+      <div class="actions">${button("tavily-test", "测试搜索", "refresh")}</div>
+      <div id="tavily-status" class="key-status" aria-live="polite">${tavilyStatus(status)}</div>`,
+      "保存 Key 列表",
+      async ({ keys }) => {
+        const updated = await api("integrations/tavily", "PUT", { keys: keys ?? "" });
+        if (state.data.integrations) state.data.integrations.tavily = updated;
+        await reload("Tavily Key 列表已保存");
+      },
+    );
+  }
+  function phoenix() {
+    const settings = state.data.integrations?.phoenix;
+    modal(
+      "Phoenix 追踪",
+      `<p>通过 OTLP/HTTP protobuf 上报 Agent 运行（AGENT / LLM / TOOL），覆盖对话、选题和创作会话。</p>
+      <div class="integration-fields">
+        <label class="switch"><input type="checkbox" name="enabled" id="phoenix-enabled" ${settings?.enabled ? "checked" : ""}>启用 Agent 运行追踪</label>
+        <label>Phoenix 地址<input id="phoenix-url" name="url" value="${esc(settings?.url || "http://localhost:6006")}" placeholder="http://localhost:6006"></label>
+        <label>Collector 端点<input id="phoenix-endpoint" name="endpoint" value="${esc(settings?.endpoint || "")}" placeholder="默认使用 Phoenix 地址，自动补全 /v1/traces"></label>
+        <label>项目名称<input id="phoenix-project" name="project" value="${esc(settings?.project || "swiftpost")}" placeholder="swiftpost"></label>
+        <label>API Key<input id="phoenix-api-key" name="apiKey" type="password" value="" placeholder="${settings?.hasApiKey ? "已保存，留空保留当前 Key" : "可选"}"></label>
+        ${settings?.hasApiKey ? `<label class="switch"><input type="checkbox" name="clearApiKey" id="phoenix-clear-key">清除已保存的 API Key</label>` : ""}
+        <label class="switch"><input type="checkbox" name="captureContent" id="phoenix-capture" ${settings?.captureContent ? "checked" : ""}>采集对话内容（默认仅记录阶段、用量和工具名）</label>
+      </div>
+      <div class="actions">${button("phoenix-test", "测试连接", "refresh")}</div>
+      <div id="phoenix-result" class="integration-result" role="status"></div>
+      <small>修改设置后请先保存，再测试连接。</small>`,
+      "保存设置",
+      async (values) => {
+        const updated = await api("integrations/phoenix", "PUT", {
+          enabled: values.enabled === "on",
+          url: values.url ?? "",
+          endpoint: values.endpoint ?? "",
+          project: values.project ?? "",
+          apiKey: values.apiKey ?? "",
+          clearApiKey: values.clearApiKey === "on",
+          captureContent: values.captureContent === "on",
+        });
+        if (state.data.integrations) state.data.integrations.phoenix = updated;
+        await reload("Phoenix 设置已保存");
       },
     );
   }
@@ -213,7 +302,7 @@ export function connectionActions({ state, navigate, refresh, render }) {
   }
   async function qr(id) {
     const url = root(state) + id + "/";
-    modal("连接" + platforms[id], '<div id="qr">正在获取二维码…</div>');
+    modal("连接" + platforms[id], '<div id="qr" aria-live="polite">正在启动小红书 MCP…</div>');
     const box = $("qr");
     try {
       await post(url + "login");
@@ -224,11 +313,14 @@ export function connectionActions({ state, navigate, refresh, render }) {
           if (!box.isConnected || !$("dialog").open) return;
           box.innerHTML =
             esc(data.message || data.state) +
-            (data.hasQr ? `<img alt="扫码登录" src="${esc(data.qrUrl)}">` : "");
+            (data.qrUrl ? `<img alt="小红书登录二维码" src="${esc(data.qrUrl)}">` : "");
           if (data.state === "success") {
             $("dialog").close();
             await reload("连接成功");
-          } else if (!["error", "timeout", "expired"].includes(data.state)) setTimeout(poll, 2200);
+          } else if (["error", "expired"].includes(data.state)) {
+            box.insertAdjacentHTML("beforeend", button("qr", "重试连接", "", "", id));
+            if (await refresh()) render();
+          } else setTimeout(poll, 1800);
         } catch (error) {
           box.textContent = error.message;
         }
@@ -325,6 +417,38 @@ export function connectionActions({ state, navigate, refresh, render }) {
   }
   return {
     browse,
+    tavily,
+    "tavily-test": async () => {
+      try {
+        const result = await post("integrations/tavily/test");
+        if (result.status) {
+          if (state.data.integrations) state.data.integrations.tavily = result.status;
+          const box = $("tavily-status");
+          if (box) box.innerHTML = tavilyStatus(result.status);
+        }
+        notify(`Tavily 搜索连接成功，返回 ${Number(result.resultCount) || 0} 条结果。`);
+      } catch (error) {
+        const updated = await refresh().catch(() => false);
+        const status = updated ? state.data.integrations?.tavily : undefined;
+        const box = $("tavily-status");
+        if (status && box) box.innerHTML = tavilyStatus(status);
+        throw error;
+      }
+    },
+    phoenix,
+    "phoenix-test": async () => {
+      const box = $("phoenix-result");
+      if (box) box.textContent = "正在连接 Phoenix Collector…";
+      try {
+        const result = await post("integrations/phoenix/test");
+        if (result.settings && state.data.integrations) state.data.integrations.phoenix = result.settings;
+        if (box) box.textContent = result.connected ? "连接成功，Phoenix Collector 可接收追踪。" : "测试完成。";
+        notify("Phoenix 连接测试成功");
+      } catch (error) {
+        if (box) box.textContent = error.message;
+        throw error;
+      }
+    },
     "wechat-library": wechatLibrary,
     "wechat-credentials": wechatCredentials,
     "wechat-article": (url) => browse("wechat_oa", url),

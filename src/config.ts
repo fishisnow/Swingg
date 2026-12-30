@@ -1,14 +1,18 @@
 import { existsSync } from "node:fs";
 import { loadEnvFile } from "node:process";
+import { parseTavilyKeys } from "./integrations/tavily.js";
 import { projectEnvPath, socialVenvPython } from "./project-paths.js";
 
 export interface AppConfig {
   provider: string;
+  tavilyApiKeys?: string[];
   model: string;
   apiBaseUrl: string | undefined;
   timezone: string;
   webPort: number;
   socialPythonExecutable: string;
+  xhsMcpBinary?: string;
+  modelImages?: boolean;
   proxyUrl: string | undefined;
   modelCostInputPerMillion: number | undefined;
   modelCostOutputPerMillion: number | undefined;
@@ -34,13 +38,17 @@ export function loadConfig(env?: NodeJS.ProcessEnv): AppConfig {
   );
   const defaultPython = existsSync(socialVenvPython) ? socialVenvPython : "python3";
 
+  const xhsMcpBinary = optional(source.SWIFTPOST_XHS_MCP_BIN);
   return {
     provider,
+    tavilyApiKeys: parseTavilyKeys([source.TAVILY_API_KEYS, source.TAVILY_API_KEY].filter(Boolean).join("\n")),
     model,
     apiBaseUrl: optional(source.PI_BASE_URL),
+    ...(source.PI_MODEL_IMAGES === "true" ? { modelImages: true } : {}),
     timezone: source.APP_TIMEZONE?.trim() || "Asia/Shanghai",
     webPort,
     socialPythonExecutable: optional(source.SOCIAL_PYTHON) ?? defaultPython,
+    ...(xhsMcpBinary ? { xhsMcpBinary } : {}),
     proxyUrl: optional(source.SWIFTPOST_PROXY) ?? optional(source.HTTPS_PROXY) ?? optional(source.https_proxy),
     modelCostInputPerMillion,
     modelCostOutputPerMillion,

@@ -29,6 +29,46 @@ function checks(report) {
     ${report.issues.map((issue) => `<small>${esc(issue.message)}</small>`).join("")}</div>`;
 }
 
+function xhsTitleLength(title) {
+  let bytes = 0;
+  for (let i = 0; i < title.length; i += 1) bytes += title.charCodeAt(i) > 127 ? 2 : 1;
+  return Math.ceil(bytes / 2);
+}
+
+function xhsChecks(report) {
+  if (!report) return "";
+  const issues = report.issues || [];
+  const blockers = issues.filter((issue) => issue.severity === "blocker");
+  const notes = issues.filter((issue) => issue.severity !== "blocker");
+  return `<div class="xhs-checks">
+    <b>${report.passed ? "发布检查通过" : "发布检查未通过"}</b>
+    ${blockers.map((issue) => `<small>${esc(issue.message)}</small>`).join("")}
+    ${notes.map((issue) => `<small>${esc(issue.message)}</small>`).join("")}
+    ${report.passed && !notes.length ? "<small>标题、正文与配图符合小红书发布要求。</small>" : ""}
+  </div>`;
+}
+
+function xhsStageHtml(images, index) {
+  const image = images[index];
+  return `<div class="xhs-stage">
+    ${image?.preview ? `<img src="${esc(image.preview)}" alt="配图 ${index + 1}">` : `<div class="xhs-missing">${images.length ? "无法预览这张图片" : "还没有配图"}</div>`}
+    ${images.length > 1 ? `<button type="button" class="xhs-nav xhs-prev" data-xhs-nav="-1" aria-label="上一张">${icon("back")}</button>
+      <button type="button" class="xhs-nav xhs-next" data-xhs-nav="1" aria-label="下一张">${icon("next")}</button>` : ""}
+    ${images.length ? `<span class="xhs-counter">${index + 1} / ${images.length}</span>` : ""}
+  </div>`;
+}
+
+function xhsThumbsHtml(images, index) {
+  return images
+    .map(
+      (image, i) => `<button type="button" class="xhs-thumb${i === index ? " selected" : ""}" data-xhs-select="${i}"
+        aria-label="查看第 ${i + 1} 张图片" aria-pressed="${i === index}">
+        ${image.preview ? `<img src="${esc(image.preview)}" alt="配图 ${i + 1} 缩略图">` : `<span>${i + 1}</span>`}
+      </button>`,
+    )
+    .join("") || "<small>还没有配图，点击“添加图片”补充。</small>";
+}
+
 function coverField(draft, locked) {
   const stored = draft.mediaPaths[0];
   const preview = outputImageURL(stored);
@@ -98,8 +138,11 @@ export function draftScreen(state) {
   const publication = d.platformReceipt?.publication;
   const canSubmitWechat = wx && d.platformReceipt?.mode === "wechat_mcp_draft" && !publication;
   const themeOptions = Object.fromEntries(data.wechatThemes.map((t) => [t, t]));
-  const link = /^https?:\/\//.test(d.publishedUrl || "")
-    ? `<a href="${esc(d.publishedUrl)}" target="_blank" rel="noreferrer">查看原帖 ↗</a>`
+  const xhsMcp = d.platformReceipt?.mode === "xhs_mcp";
+  const publishedUrl = d.publishedUrl || (xhsMcp && d.platformReceipt.uncertain
+    ? "https://creator.xiaohongshu.com/new/note-manager" : "");
+  const link = /^https?:\/\//.test(publishedUrl)
+    ? `<a href="${esc(publishedUrl)}" target="_blank" rel="noreferrer">${xhsMcp ? "查看创作中心" : "查看原帖"} ↗</a>`
     : "";
   return `<section class="column sheet">
     <header>${button("library", "稿件库", "back")}<small>${platforms[d.platform]} · ${status(d)}</small>
@@ -129,11 +172,11 @@ export function draftScreen(state) {
       ${canSubmitWechat ? button("wechat-submit", "提交公众号发布", "next", "primary")
           : button("wechat-publication", "查询发布状态", "refresh")}
     </footer>` : ""}
-    ${locked ? "" : `<footer class="sticky">${button("save-draft", "保存并检查")}${button("review", wx ? "送入公众号草稿箱" : "发布前确认", "next", "primary")}</footer>`}
+    ${locked ? "" : `<footer class="sticky">${button("save-draft", "保存并检查")}${button("revise-with-agent", "与 Agent 修改", "compose")}${button("review", wx ? "送入公众号草稿箱" : "发布前确认", "next", "primary")}</footer>`}
     </section>`;
 }
 
-export function draftActions({ state, render, navigate, refresh }) {
+export function draftActions({ state, render, navigate, refresh, openCreation }) {
   let pendingGrokPrompt = "";
   let saving = false;
   const photoEdits = new WeakMap();
@@ -183,7 +226,7 @@ export function draftActions({ state, render, navigate, refresh }) {
     const draft = await save();
     if (!draft) return;
     if (draft.platform === "wechat_oa" && !draft.mediaPaths[0]) return notify("请先选择一张公众号封面图。");
-    if (!draft.qualityReport?.passed) return notify("请先处理检查中列出的问题。");
+    if (draft.platform !== "xiaohongshu" && !draft.qualityReport?.passed) return notify("请先处理检查中列出的问题。");
     const destination = platforms[draft.platform];
     const target = { confirmed: true, revision: draft.updatedAt };
 
@@ -259,26 +302,204 @@ export function draftActions({ state, render, navigate, refresh }) {
       });
       return;
     }
-    const id = draft.id;
-    modal(
-      destination,
-      `<div class="review">${esc(draft.title)}\n${esc(draft.body)}</div>
-      ${draft.mediaPaths.length ? `<small>${esc(draft.mediaPaths.join(" · "))}</small>` : ""}`,
-      "确认发布",
-      async () => {
-        try {
-          await post("drafts/" + id + "/publish", target);
-          notify("已收到发布回执");
-        } finally {
-          $("dialog").close();
-          await refresh();
-          if (state.draft?.id === id) {
-            state.draft = state.data.drafts.find((item) => item.id === id);
+    if (draft.platform === "xiaohongshu") {
+      const id = draft.id;
+      const author = state.data.personas.find((persona) => persona.id === draft.personaId)?.name
+        || state.data.activePersona.name;
+      let xhsDraft = draft;
+      let xhsImages = savedPhotos(draft);
+      let xhsIndex = 0;
+      modal(
+        destination + "发布预览",
+        `<div class="xhs-publish">
+          <article class="xhs-note" aria-label="小红书笔记预览">
+            <div id="xhs-gallery">${xhsStageHtml(xhsImages, xhsIndex)}</div>
+            <div class="xhs-note-body">
+              <h3 class="xhs-note-title${draft.title ? "" : " placeholder"}" data-xhs-preview="title">${esc(draft.title || "填写标题会有更多赞哦～")}</h3>
+              <p class="xhs-note-text${draft.body ? "" : " placeholder"}" data-xhs-preview="body">${esc(draft.body || "输入正文描述，真诚有价值的分享予人温暖")}</p>
+            </div>
+            <div class="xhs-note-author"><span class="avatar">${esc(author.slice(0, 1))}</span><b>${esc(author)}</b></div>
+          </article>
+          <div class="xhs-edit">
+            <label>标题
+              <input name="title" value="${esc(draft.title)}" placeholder="填写标题会有更多赞哦～" autocomplete="off">
+              <span class="xhs-count" data-xhs-count="title"></span>
+            </label>
+            <label>正文
+              <textarea name="body" rows="8" placeholder="输入正文描述，真诚有价值的分享予人温暖">${esc(draft.body)}</textarea>
+              <span class="xhs-count" data-xhs-count="body"></span>
+            </label>
+            <div class="xhs-images">
+              <div class="xhs-images-head"><b>配图</b><small id="xhs-image-count"></small></div>
+              <div class="xhs-thumbs" id="xhs-thumbs">${xhsThumbsHtml(xhsImages, xhsIndex)}</div>
+              <div class="actions">
+                <button type="button" class="xhs-image-action" data-xhs-add>${icon("plus")}添加图片</button>
+                <button type="button" class="xhs-image-action" data-xhs-remove ${xhsImages.length ? "" : "disabled"}>${icon("trash")}移除当前图片</button>
+              </div>
+              <input id="xhs-image-file" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple hidden>
+              <small>最多 9 张，支持 JPG、PNG；单次添加总大小不超过 10 MB。</small>
+            </div>
+            <div id="xhs-checks">${xhsChecks(draft.qualityReport)}</div>
+          </div>
+        </div>`,
+        "确认发布",
+        async (values) => {
+          const setProgress = (text) => {
+            const box = form.querySelector("#xhs-publish-progress");
+            if (box) box.textContent = text;
+          };
+          try {
+            setProgress("正在保存稿件修改…");
+            const payload = {
+              title: String(values.title ?? ""),
+              body: String(values.body ?? ""),
+              mediaPaths: xhsImages.flatMap((image) => image.path ? [image.path] : []),
+            };
+            const uploads = xhsImages.flatMap((image) => image.data ? [image.data] : []);
+            if (uploads.length) payload.images = uploads;
+            const result = await api("drafts/" + id, "PATCH", payload);
+            xhsDraft = result.draft;
+            state.draft = xhsDraft;
+            state.data.drafts = state.data.drafts.map((item) => (item.id === id ? xhsDraft : item));
+            xhsImages = savedPhotos(xhsDraft);
+            xhsIndex = Math.min(xhsIndex, Math.max(0, xhsImages.length - 1));
+            syncImages();
+            form.querySelector("#xhs-checks").innerHTML = xhsChecks(xhsDraft.qualityReport);
             render();
+            if (!xhsDraft.qualityReport?.passed) {
+              const blockers = (xhsDraft.qualityReport?.issues || [])
+                .filter((issue) => issue.severity === "blocker")
+                .map((issue) => issue.message);
+              throw Error(blockers.join("；") || "发布前检查未通过。");
+            }
+            setProgress("正在上传图片并发布到小红书，请稍候…");
+            try {
+              await post("drafts/" + id + "/publish", { confirmed: true, revision: xhsDraft.updatedAt });
+            } catch (error) {
+              await refresh();
+              if (state.draft?.id === id) {
+                state.draft = state.data.drafts.find((item) => item.id === id) ?? state.draft;
+                render();
+              }
+              throw error;
+            }
+            setProgress("发布成功，正在更新稿件状态…");
+            await refresh();
+            if (state.draft?.id === id) {
+              state.draft = state.data.drafts.find((item) => item.id === id) ?? state.draft;
+              render();
+            }
+            notify("小红书发布成功，已收到发布回执");
+          } catch (error) {
+            setProgress("");
+            throw error;
           }
+        },
+      );
+      const dialog = $("dialog");
+      const form = dialog.querySelector("form");
+      const footer = form.querySelector("footer");
+      if (footer) {
+        const progress = document.createElement("span");
+        progress.id = "xhs-publish-progress";
+        progress.className = "publish-progress";
+        progress.setAttribute("role", "status");
+        progress.setAttribute("aria-live", "polite");
+        footer.prepend(progress);
+      }
+      const titleInput = form.querySelector('[name="title"]');
+      const bodyInput = form.querySelector('[name="body"]');
+      const errorBox = form.querySelector(".error");
+      const syncImages = () => {
+        form.querySelector("#xhs-gallery").innerHTML = xhsStageHtml(xhsImages, xhsIndex);
+        form.querySelector("#xhs-thumbs").innerHTML = xhsThumbsHtml(xhsImages, xhsIndex);
+        const count = form.querySelector("#xhs-image-count");
+        if (count) count.textContent = `${xhsImages.length}/9`;
+        const remove = form.querySelector("[data-xhs-remove]");
+        if (remove) remove.disabled = !xhsImages.length;
+      };
+      const syncPreview = () => {
+        const title = titleInput.value;
+        const body = bodyInput.value;
+        const titleNode = form.querySelector('[data-xhs-preview="title"]');
+        const bodyNode = form.querySelector('[data-xhs-preview="body"]');
+        titleNode.textContent = title || "填写标题会有更多赞哦～";
+        titleNode.classList.toggle("placeholder", !title);
+        bodyNode.textContent = body || "输入正文描述，真诚有价值的分享予人温暖";
+        bodyNode.classList.toggle("placeholder", !body);
+        const titleCount = form.querySelector('[data-xhs-count="title"]');
+        const bodyCount = form.querySelector('[data-xhs-count="body"]');
+        const titleLength = xhsTitleLength(title);
+        titleCount.textContent = `${titleLength}/20`;
+        titleCount.classList.toggle("over", titleLength > 20);
+        bodyCount.textContent = `${body.length}/1000`;
+        bodyCount.classList.toggle("over", body.length > 1000);
+      };
+      syncPreview();
+      syncImages();
+      form.addEventListener("input", (event) => {
+        if (event.target === titleInput || event.target === bodyInput) syncPreview();
+      });
+      titleInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          bodyInput.focus();
         }
-      },
-    );
+      });
+      form.addEventListener("click", (event) => {
+        const nav = event.target.closest("[data-xhs-nav]");
+        if (nav) {
+          if (xhsImages.length) {
+            xhsIndex = (xhsIndex + Number(nav.dataset.xhsNav) + xhsImages.length) % xhsImages.length;
+            syncImages();
+          }
+          return;
+        }
+        const select = event.target.closest("[data-xhs-select]");
+        if (select) {
+          xhsIndex = Number(select.dataset.xhsSelect);
+          syncImages();
+          return;
+        }
+        if (event.target.closest("[data-xhs-add]")) {
+          form.querySelector("#xhs-image-file").click();
+          return;
+        }
+        if (event.target.closest("[data-xhs-remove]")) {
+          if (!xhsImages.length) return;
+          xhsImages.splice(xhsIndex, 1);
+          xhsIndex = Math.min(xhsIndex, Math.max(0, xhsImages.length - 1));
+          syncImages();
+          errorBox.textContent = "";
+        }
+      });
+      form.addEventListener("change", async (event) => {
+        if (event.target.id !== "xhs-image-file") return;
+        const input = event.target;
+        const files = [...input.files];
+        input.value = "";
+        if (!files.length) return;
+        errorBox.textContent = "";
+        try {
+          if (xhsImages.length + files.length > 9) throw Error("小红书图文最多上传 9 张图片。");
+          if (files.reduce((sum, file) => sum + file.size, 0) > 10 * 1024 * 1024) {
+            throw Error("一次添加的图片总大小不能超过 10 MB。");
+          }
+          for (const file of files) {
+            if (!["image/png", "image/jpeg"].includes(file.type)) throw Error("请选择 JPG 或 PNG 图片。");
+          }
+          const previews = await Promise.all(files.map((file) => readCover(file)));
+          if (!dialog.open || !form.isConnected) return;
+          const start = xhsImages.length;
+          files.forEach((file, i) => xhsImages.push({ name: file.name, data: previews[i], preview: previews[i] }));
+          xhsIndex = start;
+          syncImages();
+        } catch (error) {
+          errorBox.textContent = error.message;
+        }
+      });
+      return;
+    }
   }
 
   async function updateWechatPublication(action, target, body = {}) {
@@ -295,6 +516,12 @@ export function draftActions({ state, render, navigate, refresh }) {
   }
 
   return {
+    "revise-with-agent": async () => {
+      const draft = state.dirty ? await save() : state.draft;
+      if (!draft || state.draft?.id !== draft.id) return;
+      const { chat } = await post("drafts/" + draft.id + "/creation");
+      if (state.draft?.id === draft.id) await openCreation(chat);
+    },
     "wechat-submit": () => {
       const draft = state.draft;
       modal("确认提交公众号发布", `<p>${esc(draft.title)}</p><p>微信将处理这份远端草稿的正式发布。</p>`,

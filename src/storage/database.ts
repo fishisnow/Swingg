@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { CreationSession } from "../social/creation.js";
 import { databasePath } from "../project-paths.js";
 
 export type PlatformId = "x" | "wechat_oa" | "xiaohongshu";
-export type BindingMode = "cursor_cli" | "browser_session" | "wechat_mcp";
+export type BindingMode = "cursor_cli" | "browser_session" | "wechat_mcp" | "xhs_mcp";
 export type DraftStatus = "draft" | "ready_for_approval" | "publishing" | "published" | "failed";
 export type DraftContentType = "post" | "thread" | "article" | "wechat_article" | "xhs_note";
 export type McpTransportType = "http" | "stdio";
@@ -115,6 +116,7 @@ export interface ChatRecord {
 }
 
 export interface StoredChat extends ChatRecord {
+  creation: CreationSession | null;
   messages: unknown[];
   compaction: ChatCompactionState | undefined;
 }
@@ -282,6 +284,11 @@ export class SwiftPostDatabase {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS mcp_servers (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -302,6 +309,17 @@ export class SwiftPostDatabase {
         updated_at TEXT NOT NULL
       );
     `);
+
+    this.db.prepare(`
+      UPDATE platform_bindings
+      SET mode = 'xhs_mcp', auth_status = 'disconnected', handle = '', display_name = '',
+          last_verified_at = NULL, last_error = NULL
+      WHERE platform = 'xiaohongshu' AND mode = 'browser_session'
+    `).run();
+
+    if (!this.db.prepare("PRAGMA table_info(chat_sessions)").all().some(column => column.name === "creation_json")) {
+      this.db.exec("ALTER TABLE chat_sessions ADD COLUMN creation_json TEXT;");
+    }
 
     // Recover interrupted generating chats on restart
     this.db
@@ -347,7 +365,7 @@ export class SwiftPostDatabase {
     const defaultModes: Array<[PlatformId, BindingMode]> = [
       ["x", "cursor_cli"],
       ["wechat_oa", "wechat_mcp"],
-      ["xiaohongshu", "browser_session"],
+      ["xiaohongshu", "xhs_mcp"],
     ];
     for (const [platform, mode] of defaultModes) {
       this.upsertPlatformBinding({ personaId: id, platform, mode });
@@ -416,7 +434,7 @@ export class SwiftPostDatabase {
     const existing = this.getPlatformBinding(input.personaId, input.platform);
     if (!existing) {
       const id = randomUUID();
-      const defaultMode: BindingMode = input.platform === "x" ? "cursor_cli" : input.platform === "wechat_oa" ? "wechat_mcp" : "browser_session";
+      const defaultMode: BindingMode = input.platform === "x" ? "cursor_cli" : input.platform === "wechat_oa" ? "wechat_mcp" : "xhs_mcp";
       this.db
         .prepare(`
           INSERT INTO platform_bindings (
@@ -745,12 +763,12 @@ export class SwiftPostDatabase {
     return rows.map(rowToChat);
   }
 
-  createChat(personaId: string, title = "新创作会话"): StoredChat {
+  createChat(personaId: string, title = "新创作会话", creation?: CreationSession): StoredChat {
     const id = randomUUID();
     const now = new Date().toISOString();
     this.db
-      .prepare("INSERT INTO chat_sessions (id, persona_id, title, status, error, messages_json, compaction_json, created_at, updated_at) VALUES (?, ?, ?, 'idle', NULL, '[]', NULL, ?, ?)")
-      .run(id, personaId, title, now, now);
+      .prepare("INSERT INTO chat_sessions (id, persona_id, title, status, error, messages_json, compaction_json, creation_json, created_at, updated_at) VALUES (?, ?, ?, 'idle', NULL, '[]', NULL, ?, ?, ?)")
+      .run(id, personaId, title, creation ? JSON.stringify(creation) : null, now, now);
     return this.getChat(id)!;
   }
 
@@ -760,7 +778,21 @@ export class SwiftPostDatabase {
     const base = rowToChat(row);
     const messages = parseJsonArray(row.messages_json);
     const compaction = parseJsonObject(row.compaction_json) as ChatCompactionState | null;
-    return { ...base, messages, compaction: compaction ?? undefined };
+    return { ...base, messages, compaction: compaction ?? undefined, creation: parseJsonObject(row.creation_json) as CreationSession | null };
+  }
+
+  saveChatCreation(id: string, creation: CreationSession): void {
+    this.db.prepare("UPDATE chat_sessions SET creation_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(creation), new Date().toISOString(), id);
+  }
+
+  getAppSetting<T>(key: string): T | undefined {
+    const row = this.db.prepare("SELECT value FROM app_settings WHERE key = ?").get(key);
+    return row ? JSON.parse(String(row.value)) as T : undefined;
+  }
+
+  setAppSetting(key: string, value: unknown): void {
+    this.db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)").run(key, JSON.stringify(value));
   }
 
   saveChatState(id: string, patch: { title?: string; status?: string; error?: string | null; messages?: unknown[] }): void {

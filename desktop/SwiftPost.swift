@@ -23,6 +23,9 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var server: Process?
     private var startup: Task<Void, Never>?
     private var browsers: [String: PlatformBrowser] = [:]
+    private var traceWindows: [NSWindow] = []
+    private var lastTraceURL: URL?
+    private var lastTraceOpenedAt = Date.distantPast
 
     private let install = Bundle.main.infoDictionary ?? [:]
     private var workspace: String { install["SwiftPostWorkspace"] as? String ?? "" }
@@ -49,6 +52,7 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         app.addItem(withTitle: "关于 SwiftPost", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(withTitle: "重新载入工作台", action: #selector(reload), keyEquivalent: "r").target = self
         app.addItem(withTitle: "显示运行日志", action: #selector(revealLog), keyEquivalent: "").target = self
+        app.addItem(withTitle: "SwiftPost Trace", action: #selector(openTraces), keyEquivalent: "t").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "退出 SwiftPost", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
@@ -219,6 +223,47 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     @objc private func reload() { start() }
     @objc private func revealLog() { NSWorkspace.shared.activateFileViewerSelecting([logURL]) }
 
+    private struct PhoenixSettings: Decodable {
+        let url: String
+    }
+
+    private func traceURL() async -> URL {
+        let fallback = URL(string: "http://127.0.0.1:6006")!
+        let request = URLRequest(url: origin.appendingPathComponent("api/integrations/phoenix"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1.5)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let settings = try? JSONDecoder().decode(PhoenixSettings.self, from: data),
+              let url = URL(string: settings.url),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return fallback }
+        return url
+    }
+
+    @objc private func openTraces() {
+        Task { @MainActor in
+            openTrace(await traceURL())
+        }
+    }
+
+    private func openTrace(_ url: URL) {
+        if lastTraceURL == url && Date().timeIntervalSince(lastTraceOpenedAt) < 1 { return }
+        lastTraceURL = url
+        lastTraceOpenedAt = Date()
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        let trace = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 860),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                             backing: .buffered, defer: false)
+        trace.title = "SwiftPost · Trace"
+        trace.contentView = view
+        trace.isReleasedWhenClosed = false
+        trace.center()
+        trace.makeKeyAndOrderFront(nil)
+        traceWindows.append(trace)
+        view.load(URLRequest(url: url))
+    }
+
     func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {
         window.screen?.visibleFrame ?? newFrame
     }
@@ -231,11 +276,13 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
         webView.isHidden = false
         status.isHidden = true
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === self.webView else { return }
         if (error as NSError).code != NSURLErrorCancelled {
             showStatus("工作台连接失败。请按 ⌘R 重试。")
         }
@@ -265,6 +312,14 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        if webView !== self.webView {
+            if ["http", "https", "about"].contains(url.scheme?.lowercased() ?? "") {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+            return
+        }
         if navigationAction.targetFrame == nil || isLocal(url) || url.absoluteString == "about:blank" {
             decisionHandler(.allow)
         } else {
@@ -282,10 +337,10 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             return
         }
         let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.jpeg, .png]
-        panel.prompt = "选择封面图"
+        panel.prompt = parameters.allowsMultipleSelection ? "添加图片" : "选择封面图"
         panel.beginSheetModal(for: window) { result in
             completionHandler(result == .OK ? panel.urls : nil)
         }

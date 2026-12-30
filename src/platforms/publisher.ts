@@ -5,7 +5,7 @@ import type { DraftRecord, SwiftPostDatabase } from "../storage/database.js";
 import { WechatUncertainWrite } from "./wechat-mcp.js";
 import { publishWechatDraft } from "./wechat-adapter.js";
 import { publishXDraft } from "./x-adapter.js";
-import { publishXhsDraft } from "./xhs-adapter.js";
+import { publishXhsDraft, XhsUncertainWrite } from "./xhs-adapter.js";
 
 export interface PublishOutcome {
   draft: DraftRecord | null;
@@ -66,7 +66,7 @@ export async function approveAndPublishDraft(
     } else if (draft.platform === "wechat_oa") {
       result = await publishWechatDraft(config, draft);
     } else {
-      result = await publishXhsDraft(config, persona, draft);
+      result = await publishXhsDraft(config, database, persona, draft);
     }
 
     const updated = database.updateDraft(draft.id, {
@@ -92,7 +92,8 @@ export async function approveAndPublishDraft(
       errorMessage: message,
       ...(error instanceof UncertainWrite
         ? { platformReceipt: { uncertain: true, ids: error.ids, mode: target?.route } }
-        : error instanceof WechatUncertainWrite ? { platformReceipt: { uncertain: true, mode: "wechat_mcp_draft" } } : {}),
+        : error instanceof WechatUncertainWrite ? { platformReceipt: { uncertain: true, mode: "wechat_mcp_draft" } }
+        : error instanceof XhsUncertainWrite ? { platformReceipt: { uncertain: true, mode: "xhs_mcp" } } : {}),
     });
     if (updated) database.insertPublishLog({
       draftId: draft.id,

@@ -183,26 +183,20 @@ it("isolates accounts, ranks and deduplicates feeds, saves only complete batches
     angle: pitch.angle,
     platforms: ["x", "wechat_oa", "xiaohongshu"],
   };
-  const drafts = opts.platforms.map((platform) => ({
-    platform,
-    title: "开源项目",
-    body: "检查维护记录。",
-  }));
-  result = { report: "需核实", drafts: drafts.slice(0, 1) };
-  await expect(desk.run(p, "produce", opts)).rejects.toThrow();
+  await expect(desk.run(p, "produce", opts)).rejects.toThrow("未知操作");
   expect(db.listDrafts({ personaId: p.id })).toHaveLength(0);
-  result = { report: "需核实", drafts };
-  await desk.run(p, "produce", opts);
-  expect((await desk.view(p)).batches[0]?.drafts).toHaveLength(3);
-  expect(
-    db
-      .listDrafts({ personaId: p.id })
-      .every(
-        (d) =>
-          d.qualityReport && ["draft", "ready_for_approval"].includes(d.status),
-      ),
-  ).toBe(true);
-  await expect(desk.run(p, "produce", opts)).rejects.toThrow();
+  const chat = await desk.startCreation(p, opts);
+  expect(chat.creation).toMatchObject({
+    platforms: opts.platforms,
+    notes: "",
+    proposals: {},
+    targets: {},
+    pitch,
+    story: { id },
+  });
+  await expect(desk.startCreation(p, { ...opts, platforms: [] })).rejects.toThrow("至少选择一个平台");
+  await expect(desk.startCreation(p, { ...opts, angle: "" })).rejects.toThrow("创作方向");
+  await expect(desk.startCreation(p, { ...opts, id: "missing" })).rejects.toThrow("线索已更新");
   await desk.run(p, "settings", { urls: "" });
   expect((await desk.view(p)).stories).toHaveLength(0);
   db.close();
@@ -360,8 +354,11 @@ it("refreshes a single source and retains shared stories in each source view", a
     expect(matching.sourceStories).toHaveLength(2);
     expect(matching.sourceStories.find((item) => item.url === second)?.source).toBe("我的订阅");
     const opts = { id: matching.sourceStories[0]!.id, sourceUrl: second, angle: "按来源写稿", platforms: ["x"] };
-    await expect(desk.run(persona, "produce", { ...opts, topicId: matching.id })).rejects.toThrow("已找到用于写稿的线索");
-    await expect(desk.run(persona, "produce", { ...opts, topicId: other.id })).rejects.toThrow("线索已更新");
+    await expect(desk.run(persona, "produce", { ...opts, topicId: matching.id })).rejects.toThrow("未知操作");
+    const creationChat = await desk.startCreation(persona, { ...opts, topicId: matching.id });
+    expect(creationChat.creation?.story?.id).toBe(opts.id);
+    expect(creationChat.creation?.platforms).toEqual(["x"]);
+    await expect(desk.startCreation(persona, { ...opts, topicId: other.id })).rejects.toThrow("线索已更新");
     await desk.run(persona, "remove-source", { originalUrl: first });
     expect((await desk.view(persona)).sourceStories.map(item => item.url)).toEqual([second]);
   } finally {

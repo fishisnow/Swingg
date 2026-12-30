@@ -1,110 +1,121 @@
-import { mkdir, unlink, readdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ChildProcess } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import type { AppConfig } from "../config.js";
-import { browserProfilesDirectory, loginOutputDirectory, outputsDirectory } from "../project-paths.js";
+import { outputsDirectory, projectRoot } from "../project-paths.js";
 import type { DraftRecord, PersonaRecord, SwiftPostDatabase } from "../storage/database.js";
-import { checkSocialPythonEnvironment, parseLastJsonObject, runPythonScript, spawnPythonBackground } from "./python-runner.js";
+import { runPythonScript } from "./python-runner.js";
+import { getXhsService, requestXhs, xhsCookiesPath, XhsMcpResponseError } from "./xhs-mcp.js";
 
-const activeXhsLogins = new Map<string, ChildProcess>();
-
-function loginFiles(personaSlug: string) {
-  return {
-    qrPath: path.join(loginOutputDirectory, `xhs-${personaSlug}.png`),
-    statusPath: path.join(loginOutputDirectory, `xhs-${personaSlug}.json`),
-    profileBase: path.join(browserProfilesDirectory, personaSlug),
-  };
+interface LoginProgress {
+  state: "idle" | "starting" | "qr_ready" | "verifying" | "success" | "expired" | "error";
+  message: string;
+  qrUrl?: string;
 }
 
-export async function startXhsLogin(config: AppConfig, persona: PersonaRecord): Promise<{ started: boolean; qrRelativeUrl: string }> {
-  const runtime = await checkSocialPythonEnvironment(config);
-  if (!runtime.playwrightInstalled) throw new Error(runtime.detail);
-  await mkdir(loginOutputDirectory, { recursive: true });
-  const files = loginFiles(persona.slug);
-  if (activeXhsLogins.has(persona.slug)) {
-    return { started: true, qrRelativeUrl: `/api/outputs/_login/${path.basename(files.qrPath)}` };
-  }
-  await unlink(files.qrPath).catch((error: NodeJS.ErrnoException) => {
+const logins = new Map<string, LoginProgress>();
+const publishing = new Set<string>();
+
+function loginInProgress(progress?: LoginProgress): boolean {
+  return progress?.state === "starting" || progress?.state === "qr_ready" || progress?.state === "verifying";
+}
+
+function setLoginState(progress: LoginProgress, state: LoginProgress["state"], message: string) {
+  progress.state = state;
+  progress.message = message;
+  if (state !== "qr_ready") delete progress.qrUrl;
+}
+
+export function getXhsLoginStatus(persona: PersonaRecord): LoginProgress {
+  return logins.get(persona.id) ?? { state: "idle", message: "尚未开始扫码登录。" };
+}
+
+export function startXhsLogin(config: AppConfig, database: SwiftPostDatabase, persona: PersonaRecord): void {
+  if (publishing.has(persona.id)) throw new Error("小红书正在提交稿件，完成后可检查连接。");
+  if (loginInProgress(logins.get(persona.id))) return;
+  const progress: LoginProgress = { state: "starting", message: "正在启动小红书 MCP。首次连接需要下载浏览器，请稍候…" };
+  logins.set(persona.id, progress);
+  void connectXhs(config, database, persona, progress).catch((error) => {
+    const message = error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")
+      ? "小红书 MCP 未响应，请检查网络后重试。"
+      : error instanceof Error ? error.message : "小红书连接失败，请重试。";
+    setLoginState(progress, "error", message);
+  });
+}
+
+async function cookieRevision(filename: string): Promise<string> {
+  const info = await stat(filename).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
+    return null;
   });
-  await writeFile(
-    files.statusPath,
-    JSON.stringify({ state: "starting", message: "正在启动小红书扫码登录…", updated_at: Date.now() }),
-    "utf8",
-  );
-  const child = spawnPythonBackground(config, "xhs_publish.py", [
-    "login",
-    "--headed",
-    "--profile-base",
-    files.profileBase,
-    "--qr-out",
-    files.qrPath,
-    "--status-file",
-    files.statusPath,
-    "--timeout",
-    "180",
-  ]);
-  activeXhsLogins.set(persona.slug, child);
-  child.stdout?.resume();
-  child.stderr?.resume();
-  child.once("error", () => { /* close handles launch errors and nonzero exits. */ });
-  child.once("close", async () => {
-    if (activeXhsLogins.get(persona.slug) !== child) return;
-    try {
-      const status = JSON.parse(await readFile(files.statusPath, "utf8"));
-      if (!["success", "error", "timeout", "expired"].includes(status.state)) {
-        await writeFile(files.statusPath, JSON.stringify({
-          state: "error",
-          message: "登录窗口已关闭或浏览器未能启动。请重新连接。",
-        }));
-      }
-    } catch (error) {
-      console.warn("无法更新登录状态", (error as Error).name);
-    } finally {
-      activeXhsLogins.delete(persona.slug);
-    }
-  });
-  return {
-    started: true,
-    qrRelativeUrl: `/api/outputs/_login/${path.basename(files.qrPath)}`,
-  };
+  return info ? [info.ino, info.mtimeMs, info.size].join(":") : "";
 }
 
-export async function getXhsLoginStatus(
+async function connectXhs(
+  config: AppConfig,
   database: SwiftPostDatabase,
   persona: PersonaRecord,
-): Promise<{ state: string; message: string; hasQr: boolean; qrUrl: string }> {
-  const files = loginFiles(persona.slug);
-  let state = "idle";
-  let message = "尚未开始扫码登录";
-  if (existsSync(files.statusPath)) {
-    try {
-      const parsed = JSON.parse(await readFile(files.statusPath, "utf8")) as Record<string, unknown>;
-      state = String(parsed.state ?? "idle");
-      message = String(parsed.message ?? "");
-      if (state === "success") {
-        database.upsertPlatformBinding({
-          personaId: persona.id,
-          platform: "xiaohongshu",
-          mode: "browser_session",
-          displayName: String(parsed.nickname ?? ""),
-          authStatus: "connected",
-          lastVerifiedAt: new Date().toISOString(),
-          lastError: null,
-        });
-      }
-    } catch {
-      state = "starting";
+  progress: LoginProgress,
+): Promise<void> {
+  const service = await getXhsService(config, persona.id);
+  const cookies = xhsCookiesPath(persona.id);
+  const previous = await cookieRevision(cookies);
+  const result = await requestXhs(service, "/login/qrcode");
+  if (logins.get(persona.id) !== progress) return;
+  if (result.is_logged_in === false) {
+    const binding = database.getPlatformBinding(persona.id, "xiaohongshu");
+    if (binding?.authStatus === "connected") {
+      database.upsertPlatformBinding({ personaId: persona.id, platform: "xiaohongshu", authStatus: "expired" });
     }
+    if (typeof result.img !== "string" || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(result.img)) {
+      throw new Error("小红书 MCP 未返回有效的登录二维码。");
+    }
+    // v2.8.1 sends a Go duration (4m0s). The API docs also allow a string in seconds.
+    const timeout = /^(?:(\d+)m)?(\d+)s?$/.exec(String(result.timeout));
+    const seconds = timeout ? Number(timeout[1] ?? 0) * 60 + Number(timeout[2]) : 240;
+    const deadline = Date.now() + seconds * 1_000;
+    setLoginState(progress, "qr_ready", "请用小红书 App 扫码并确认。");
+    progress.qrUrl = result.img;
+    // The upstream status endpoint opens a browser. Wait for its login worker to save cookies first.
+    while (await cookieRevision(cookies) === previous) {
+      if (Date.now() >= deadline) {
+        setLoginState(progress, "expired", "二维码已过期，请重新获取。");
+        return;
+      }
+      if (logins.get(persona.id) !== progress || service.child.killed || service.child.exitCode !== null || service.child.signalCode !== null) {
+        throw new Error("小红书 MCP 已停止，请重新连接。");
+      }
+      await delay(1_000, undefined, { ref: false });
+    }
+  } else if (result.is_logged_in !== true) {
+    throw new Error("小红书 MCP 未返回登录状态。");
   }
-  return {
-    state,
-    message,
-    hasQr: ["qr_ready", "window_login", "scanned"].includes(state) && existsSync(files.qrPath),
-    qrUrl: `/api/outputs/_login/${path.basename(files.qrPath)}?t=${Date.now()}`,
-  };
+
+  setLoginState(progress, "verifying", "正在核验小红书账号…");
+  const account = await requestXhs(service, "/login/status");
+  if (account.is_logged_in !== true) throw new Error("小红书未确认登录，请重新扫码。");
+  if (logins.get(persona.id) !== progress || !database.getPersona(persona.id)) return;
+  const binding = database.getPlatformBinding(persona.id, "xiaohongshu");
+  const continuingSession = result.is_logged_in && binding?.authStatus === "connected";
+  database.upsertPlatformBinding({
+    personaId: persona.id,
+    platform: "xiaohongshu",
+    mode: "xhs_mcp",
+    handle: "",
+    displayName: typeof account.username === "string" ? account.username : continuingSession ? binding.displayName : "",
+    authStatus: "connected",
+    config: { xhsUserId: typeof account.user_id === "string" ? account.user_id : continuingSession ? binding.config.xhsUserId ?? null : null },
+    lastVerifiedAt: new Date().toISOString(),
+    lastError: null,
+  });
+  setLoginState(progress, "success", "小红书 MCP 已连接。");
 }
+
+export function clearXhsLogin(personaId: string): void {
+  logins.delete(personaId);
+}
+
+export class XhsUncertainWrite extends Error {}
 
 export async function renderXhsCards(
   config: AppConfig,
@@ -158,36 +169,59 @@ export async function renderXhsCards(
 
 export async function publishXhsDraft(
   config: AppConfig,
+  database: SwiftPostDatabase,
   persona: PersonaRecord,
   draft: DraftRecord,
 ): Promise<{ url: string; receipt: Record<string, unknown> }> {
-  const files = loginFiles(persona.slug);
-  const existingImages = draft.mediaPaths.filter((p) => existsSync(p));
-  if (existingImages.length === 0) {
-    throw new Error("小红书图文发布至少需要 1 张有效的本地图片文件。");
+  const binding = database.getPlatformBinding(persona.id, "xiaohongshu");
+  if (binding?.mode !== "xhs_mcp" || binding.authStatus !== "connected") {
+    throw new Error("请先在「平台账号」完成小红书 MCP 扫码连接。");
   }
-  const args = [
-    "publish",
-    "--profile-base",
-    files.profileBase,
-    "--title",
-    draft.title,
-    "--content",
-    draft.body,
-    "--images",
-    existingImages.join(","),
-    "--exec",
-  ];
-  if (draft.tags.length > 0) {
-    args.push("--tags", draft.tags.join(","));
+  if (publishing.has(persona.id) || loginInProgress(logins.get(persona.id))) {
+    throw new Error("此小红书账号正在连接或提交稿件，请稍后重试。");
   }
-  const run = await runPythonScript(config, "xhs_publish.py", args, { timeoutMs: 180_000 });
-  const parsed = parseLastJsonObject<Record<string, unknown>>(run.stdout);
-  if (run.exitCode !== 0) {
-    throw new Error(String(parsed?.error || run.stderr.trim() || run.stdout.trim() || "小红书发布失败。"));
+
+  publishing.add(persona.id);
+  try {
+    if (!draft.body.trim()) throw new Error("小红书 MCP 图文发布需要正文。");
+    const images = draft.mediaPaths.map((file) => path.resolve(projectRoot, file));
+    if (!images.length || !(await Promise.all(images.map(async (file) => {
+      const info = await stat(file).catch(() => null);
+      return info?.isFile();
+    }))).every(Boolean)) {
+      throw new Error("小红书配图缺失或不可访问，请检查稿件里的本地图片。");
+    }
+    const service = await getXhsService(config, persona.id);
+    let account: Record<string, unknown>;
+    try {
+      account = await requestXhs(service, "/login/status");
+    } catch {
+      throw new Error("无法核验小红书登录状态。请到「平台账号」检查连接。");
+    }
+    if (account.is_logged_in === true && binding.config.xhsUserId && !account.user_id) {
+      throw new Error("小红书暂未返回账号标识，请到「平台账号」检查连接。");
+    }
+    if (account.is_logged_in !== true || (binding.config.xhsUserId && account.user_id !== binding.config.xhsUserId)) {
+      database.upsertPlatformBinding({ personaId: persona.id, platform: "xiaohongshu", authStatus: "expired" });
+      throw new Error("小红书登录已失效或账号核验未通过，请到「平台账号」重新连接。");
+    }
+
+    let receipt: Record<string, unknown>;
+    try {
+      receipt = await requestXhs(service, "/publish", {
+        body: { title: draft.title, content: draft.body, images, tags: draft.tags },
+        timeoutMs: 5 * 60_000,
+      });
+      if (receipt.status !== "发布完成") throw new Error("小红书 MCP 未确认发布。");
+    } catch (error) {
+      if (error instanceof XhsMcpResponseError && error.status >= 400 && error.status < 500) throw error;
+      throw new XhsUncertainWrite("小红书发布结果待核对。请先在创作中心查看笔记，避免重复发布。");
+    }
+    return {
+      url: "https://creator.xiaohongshu.com/new/note-manager",
+      receipt: { ...receipt, mode: "xhs_mcp" },
+    };
+  } finally {
+    publishing.delete(persona.id);
   }
-  return {
-    url: String(parsed?.url || "https://creator.xiaohongshu.com/new/note-manager"),
-    receipt: { mode: "xhs_playwright", ...(parsed ?? { stdout: run.stdout.slice(-1500) }) },
-  };
 }

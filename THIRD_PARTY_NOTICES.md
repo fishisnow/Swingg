@@ -13,3 +13,19 @@ Apache License, Version 2.0.
 All adapted scripts have been decoupled from Easel's OpenClaw gateway and
 parametrized to use SwiftPost's workspace isolation (`SWIFTPOST_WORKSPACE`).
   - RSS/Atom parser, topic evaluation, planning, writing, adaptation, review and retrospective skills copied from Easel skills/builtin. See design/Easel-LICENSE.
+
+SwiftPost's optional Xiaohongshu connector runs the upstream
+[xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp) executable,
+licensed under [Apache License 2.0](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.8.1/LICENSE).
+The setup script downloads and verifies the upstream release asset.
+
+SwiftPost's optional Phoenix tracing integration uses the OpenTelemetry
+JavaScript SDK and OTLP protobuf exporter (`@opentelemetry/api`,
+`@opentelemetry/exporter-trace-otlp-proto`, `@opentelemetry/resources`,
+`@opentelemetry/sdk-trace-node`), licensed under the Apache License, Version 2.0.
+The optional Tavily web search connection calls the Tavily Search API; no Tavily
+code is bundled with SwiftPost.
+
+SwiftPost's chat Markdown preview vendors `marked` v18.0.11
+(`web/vendor/marked.esm.js`), licensed under the MIT License.
+See `web/vendor/marked.LICENSE.txt` for details.

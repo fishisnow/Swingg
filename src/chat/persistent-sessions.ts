@@ -1,5 +1,6 @@
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
-import type { SwiftPostDatabase } from "../storage/database.js";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import type { StoredChat, SwiftPostDatabase } from "../storage/database.js";
 import { restoreChatCompaction } from "./compaction.js";
 
 export class ChatSessionError extends Error {
@@ -11,6 +12,7 @@ export class ChatSessionError extends Error {
 interface LoadedSession {
   agent?: Agent;
   busy: boolean;
+  stale?: boolean;
   lastUsedAt: number;
 }
 
@@ -19,7 +21,7 @@ export class PersistentChatSessions {
 
   constructor(
     private readonly database: SwiftPostDatabase,
-    private readonly createAgentForPersona: (personaId: string) => Promise<Agent>,
+    private readonly createAgentForPersona: (personaId: string, chat: StoredChat) => Promise<Agent>,
   ) {}
 
   async acquire(id: string): Promise<Agent> {
@@ -34,7 +36,7 @@ export class PersistentChatSessions {
     session.busy = true;
     try {
       if (!session.agent) {
-        const agent = await this.createAgentForPersona(stored.personaId);
+        const agent = await this.createAgentForPersona(stored.personaId, stored);
         agent.sessionId = id;
         agent.state.messages = stored.messages as AgentMessage[];
         restoreChatCompaction(agent, stored.compaction);
@@ -52,12 +54,23 @@ export class PersistentChatSessions {
     const session = this.loaded.get(id);
     if (session) {
       session.busy = false;
+      if (session.stale) {
+        delete session.agent;
+        delete session.stale;
+      }
       session.lastUsedAt = Date.now();
     }
   }
 
   isBusy(id: string): boolean {
     return this.loaded.get(id)?.busy ?? false;
+  }
+
+  liveMessages(id: string): unknown[] | undefined {
+    const session = this.loaded.get(id);
+    if (!session?.busy || !session.agent) return undefined;
+    const streaming = session.agent.state.streamingMessage;
+    return streaming ? [...session.agent.state.messages, streaming] : session.agent.state.messages;
   }
 
   delete(id: string): boolean {
@@ -67,9 +80,10 @@ export class PersistentChatSessions {
     return removed;
   }
 
-  dropIdleAgents(): void {
+  invalidateAgents(): void {
     for (const session of this.loaded.values()) {
-      if (!session.busy) delete session.agent;
+      if (session.busy) session.stale = true;
+      else delete session.agent;
     }
   }
 
@@ -83,14 +97,25 @@ export class PersistentChatSessions {
 export interface VisibleChatMessage {
   role: "user" | "assistant";
   text: string;
+  thinking: string;
   error: string | null;
   tools: string[];
   durationMs: number | null;
+  images?: string[];
 }
 
-export function visibleChatMessages(messages: readonly unknown[]): VisibleChatMessage[] {
+export function userMessageImages(message: unknown): ImageContent[] {
+  const user = message as { role?: unknown; content?: unknown } | null;
+  if (user?.role !== "user" || !Array.isArray(user.content)) return [];
+  return user.content.filter((item): item is ImageContent => item?.type === "image"
+    && (item.mimeType === "image/png" || item.mimeType === "image/jpeg")
+    && typeof item.data === "string");
+}
+
+export function visibleChatMessages(messages: readonly unknown[], chatId: string): VisibleChatMessage[] {
   const visible: VisibleChatMessage[] = [];
   let pendingText: string[] = [];
+  let pendingThinking: string[] = [];
   let pendingTools: string[] = [];
   let pendingError: string | null = null;
   let turnOpen = false;
@@ -99,35 +124,39 @@ export function visibleChatMessages(messages: readonly unknown[]): VisibleChatMe
 
   const flush = () => {
     if (!turnOpen) return;
-    if (pendingText.length === 0 && pendingTools.length === 0 && !pendingError) {
+    if (pendingText.length === 0 && pendingThinking.length === 0 && pendingTools.length === 0 && !pendingError) {
       turnOpen = false;
       return;
     }
     visible.push({
       role: "assistant",
       text: pendingText.join("\n\n").trim(),
+      thinking: pendingThinking.join("\n\n").trim(),
       error: pendingError,
       tools: [...new Set(pendingTools)],
       durationMs: startedAt != null && endedAt != null && endedAt >= startedAt ? endedAt - startedAt : null,
     });
     pendingText = [];
+    pendingThinking = [];
     pendingTools = [];
     pendingError = null;
     turnOpen = false;
   };
 
-  for (const item of messages) {
+  for (const [index, item] of messages.entries()) {
     if (!item || typeof item !== "object") continue;
     const msg = item as Record<string, unknown>;
     const ts = typeof msg.timestamp === "number" ? msg.timestamp : null;
     if (msg.role === "user") {
       flush();
       const text = extractText(msg.content);
-      if (!text) continue;
+      const images = userMessageImages(msg).map((_, image) =>
+        `/api/chats/${encodeURIComponent(chatId)}/images/${index}/${image}`);
+      if (!text && !images.length) continue;
       turnOpen = true;
       startedAt = ts;
       endedAt = ts;
-      visible.push({ role: "user", text, error: null, tools: [], durationMs: null });
+      visible.push({ role: "user", text, thinking: "", error: null, tools: [], durationMs: null, ...(images.length ? { images } : {}) });
       continue;
     }
     if (!turnOpen) continue;
@@ -135,6 +164,8 @@ export function visibleChatMessages(messages: readonly unknown[]): VisibleChatMe
     if (msg.role !== "assistant") continue;
     const text = extractText(msg.content);
     if (text) pendingText.push(text);
+    const thinking = extractThinking(msg.content);
+    if (thinking) pendingThinking.push(thinking);
     if (Array.isArray(msg.content)) {
       for (const block of msg.content) {
         if (block && typeof block === "object" && (block as { type?: unknown }).type === "toolCall") {
@@ -155,5 +186,13 @@ function extractText(content: unknown): string {
   return content
     .filter((part): part is { type: "text"; text: string } => Boolean(part && typeof part === "object" && (part as { type?: unknown }).type === "text" && typeof (part as { text?: unknown }).text === "string"))
     .map((part) => part.text)
+    .join("");
+}
+
+function extractThinking(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((part): part is { type: "thinking"; thinking: string } => Boolean(part && typeof part === "object" && (part as { type?: unknown }).type === "thinking" && typeof (part as { thinking?: unknown }).thinking === "string"))
+    .map((part) => part.thinking)
     .join("");
 }

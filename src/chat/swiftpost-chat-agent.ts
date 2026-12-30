@@ -1,6 +1,8 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
 import { createSocialAgent } from "../agent/create-social-agent.js";
 import type { AppConfig } from "../config.js";
+import { createTavilyTool } from "../integrations/tavily.js";
+import { creationTools, loadCreationRules, type CreationSession } from "../social/creation.js";
 import { createMcpAgentTools } from "../mcp/agent-tools.js";
 import { formatPersonaProfilePrompt, readPersonaProfile } from "../social/profiles.js";
 import type { PersonaRecord, SwiftPostDatabase } from "../storage/database.js";
@@ -11,6 +13,7 @@ export async function createSwiftPostChatAgent(
   config: AppConfig,
   database: SwiftPostDatabase,
   persona: PersonaRecord,
+  creation?: CreationSession,
 ): Promise<Agent> {
   const profile = await readPersonaProfile(persona.slug, persona.name);
   const skills = await listAvailableSkills();
@@ -20,16 +23,25 @@ export async function createSwiftPostChatAgent(
     .map((b) => `- ${b.platform}: mode=${b.mode}, status=${b.authStatus}${b.handle ? `, handle=@${b.handle}` : ""}${b.displayName ? `, name=${b.displayName}` : ""}`)
     .join("\n");
 
-  const agent = await createSocialAgent(config, {
-    tools: [
-      ...createSocialTools(config, database, persona),
+  const socialTools = createSocialTools(config, database, persona);
+  const tavily = createTavilyTool(database, config);
+  const agent: Agent = await createSocialAgent(config, {
+    ...(creation ? { maxTurns: 12 } : {}),
+    tools: creation ? [
+      ...socialTools.filter(tool => ["read_skill", "list_available_skills", "check_content_quality"].includes(tool.name)),
+      tavily,
+      ...creationTools(config, creation, () => agent),
+    ] : [
+      ...socialTools,
+      tavily,
       ...createMcpAgentTools(database.listMcpServers().filter(server => server.id !== "x-official-mcp")),
     ],
     systemPromptAppend: [
       formatPersonaProfilePrompt(persona, profile),
       `## 当前账号组三平台连接状态\n${bindingsSummary}`,
       `## 可按需加载的 Skills（调用 read_skill 获取细则）\n${skillsSummary}`,
-      `提示：凡是生成平台成稿，务必先调用 \`check_content_quality\` 做确定性字数/合规核对，再调用 \`create_or_update_draft\` 保存到「稿件库」等待用户人工确认发布。`,
+      creation ? await loadCreationRules(creation)
+        : "提示：生成平台成稿时，先调用 check_content_quality，再调用 create_or_update_draft 保存到稿件库等待人工确认。",
     ].join("\n\n"),
   });
 

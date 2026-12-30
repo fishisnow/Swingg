@@ -34,7 +34,6 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
 
   const tools = options.tools ?? [];
   const allowed = new Set(tools.map((tool) => tool.name));
-  let turnCount = 0;
   const maxTurns = options.maxTurns;
   const userFinishTurn = options.finishTurn;
 
@@ -47,8 +46,7 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
         if (decision) return decision;
       }
       if (maxTurns != null) {
-        turnCount += 1;
-        if (turnCount >= maxTurns) return { action: "end" };
+        if (turn.newMessages.filter(message => message.role === "assistant").length >= maxTurns) return { action: "end" };
       }
       return undefined;
     };
@@ -96,7 +94,7 @@ async function resolveModels(config: AppConfig) {
     provider: config.provider,
     baseUrl,
     reasoning: isQwen,
-    input: ["text"],
+    input: config.modelImages ? ["text", "image"] : models.getModel(config.provider, config.model)?.input ?? ["text"],
     cost: {
       input: config.modelCostInputPerMillion ?? 0,
       output: config.modelCostOutputPerMillion ?? 0,

@@ -1,5 +1,5 @@
 import type { Agent, AgentMessage, PrepareRequest, StreamFn } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, Model } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import {
   compact,
@@ -73,8 +73,8 @@ export function restoreChatCompaction(agent: Agent, checkpoint: ChatCompactionSt
   runtime.learnedWindow = checkpoint?.contextWindow;
 }
 
-export async function promptChat(agent: Agent, content: string): Promise<void> {
-  await agent.prompt(content);
+export async function promptChat(agent: Agent, content: string, images?: ImageContent[]): Promise<void> {
+  await agent.prompt(content, images);
   const runtime = runtimes.get(agent);
   const last = agent.state.messages.at(-1);
   const overflow = last?.role === "assistant" ? (last as AssistantMessage) : undefined;

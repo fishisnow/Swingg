@@ -4,16 +4,16 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { createSocialAgent } from "../agent/create-social-agent.js";
 import type { AppConfig } from "../config.js";
+import { traceAgentRun } from "../integrations/phoenix.js";
 import { resourceRoot } from "../project-paths.js";
 import type {
   PersonaRecord,
-  PlatformId,
   SwiftPostDatabase,
 } from "../storage/database.js";
 import { readSkillContent } from "../tools/social-tools.js";
 import { supportsFeedTranslation, translateFeed, type FeedTranslation } from "./feed-translation.js";
 import { readPersonaProfile } from "./profiles.js";
-import { runQualityGate } from "./quality-gate.js";
+import { creationPlatforms, type CreationSession } from "./creation.js";
 
 const hour = 3600000;
 const maxSources = 28;
@@ -50,11 +50,6 @@ const officialAiSources: Readonly<Record<string, string>> = {
 const sourceList: Readonly<Record<string, string>> = { ...domesticSources, ...internationalSources, ...officialAiSources };
 const defaults = Object.keys(sourceList);
 const geekparkUrl = "http://www.geekpark.net/rss";
-const formats = {
-  x: "post",
-  wechat_oa: "wechat_article",
-  xiaohongshu: "xhs_note",
-} as const;
 type Source = {
   url: string; name: string; error: string; count: number; checkedAt?: number; customName?: string;
   region?: SourceRegion | undefined;
@@ -69,7 +64,7 @@ function readRegion(value: unknown): SourceRegion | undefined {
   if (value === "domestic" || value === "overseas") return value;
   if (value !== "" && value !== undefined) throw Error("请选择国内或海外标签。");
 }
-type Story = {
+export type Story = {
   title: string;
   link: string;
   summary: string;
@@ -82,7 +77,7 @@ type Story = {
 };
 const storyKey = (story: Pick<Story, "url" | "id">) => story.url + "\n" + story.id;
 const sameFeedText = (a: Story, b?: Pick<Story, "title" | "summary">) => a.title === b?.title && a.summary === b.summary;
-type Pitch = { id: string; angle: string; value: string; verify: string };
+export type Pitch = { id: string; angle: string; value: string; verify: string };
 type Selection = { keywords: string; auto: boolean; date: string; pitches: Pitch[]; error: string; hidden: string[] };
 type Topic = Selection & { id: string; name: string; region?: SourceRegion | undefined };
 const starterTopics = [
@@ -104,6 +99,7 @@ type Batch = {
   drafts: string[];
   at: number;
   report: string;
+  chatId?: string;
 };
 interface Desk extends Selection {
   sourceRevision?: number;
@@ -228,6 +224,7 @@ export async function ask(
   task: string,
   input: unknown,
   skills: string[],
+  database?: SwiftPostDatabase,
 ) {
   const rules = await Promise.all(
     skills.map(async (name) =>
@@ -248,7 +245,9 @@ export async function ask(
   });
   const timer = setTimeout(() => agent.abort(), 180000);
   try {
-    await agent.prompt(JSON.stringify(input));
+    const message = JSON.stringify(input);
+    return await traceAgentRun(database, agent, "swiftpost.topic_selection", message, async () => {
+    await agent.prompt(message);
     const last = agent.state.messages.at(-1);
     if (last?.role !== "assistant" || last.stopReason === "aborted")
       throw Error("生成中断，请重试");
@@ -264,6 +263,7 @@ export async function ask(
     } catch {
       throw Error("模型未返回完整结构，请重试或更换写作模型");
     }
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -408,6 +408,7 @@ export class Newsroom {
     const scope = topic ?? d;
     const save = () => {
       const latest = this.read(p.id);
+      d.batches = latest.batches;
       if (latest.translationRevision !== d.translationRevision) {
         const cached = new Map(latest.stories.map((story) => [storyKey(story), story]));
         for (const story of d.stories) {
@@ -565,89 +566,52 @@ export class Newsroom {
         }
         return;
       }
-      if (action !== "produce") throw Error("未知操作");
-      const viewing = topic ? v.topics.find((item) => item.id === topic.id) : v;
-      const story = data.sourceUrl
-        ? viewing?.sourceStories.find((s) => s.id === data.id && s.url === data.sourceUrl)
-        : viewing?.stories.find((s) => s.id === data.id);
-      if (!story) throw Error("线索已更新，请重新选择");
-      const platforms = (Object.keys(formats) as PlatformId[]).filter(
-        (k) => Array.isArray(data.platforms) && data.platforms.includes(k),
-      );
-      if (!platforms.length) throw Error("至少选择一个平台");
-      const pitch = {
-        id: story.id,
-        value: "",
-        verify: "",
-        ...(data.fromPick === false ? undefined : scope.pitches.find((t) => t.id === story.id)),
-        angle: field(data.angle, 500),
-      };
-      this.busy.set(p.id, "分平台写稿");
-      const result = await this.model(
-        this.config(),
-        '按用户方向写可审核初稿。仅有摘要，不声称读过全文。事实和推断分开，证据不足时在 report 列出待核项，不能支撑核心观点时只返回 {"blocked":"具体缺口"}。按所选平台各自改写。x 单帖加权不超过280，中文限130字。wechat_oa 深度 Markdown 含小标题及摘要。xiaohongshu 短段实用笔记，标题20字内，附标签。返回 {"report":"给作者的审稿提示和需补资料","drafts":[{"platform":"所选平台键","title":"标题","body":"正文","summary":"摘要","tags":[]}]}。',
-        {
-          ...context,
-          keywords: scope.keywords,
-          topic: topic?.name,
-          story: {title:story.title,summary:story.summary,source:story.source,time:story.time},
-          pitch,
-          notes: data.notes ? field(data.notes,6000) : "",
-          platforms,
-        },
-        [
-          "skill-content-repurposing",
-          "skill-risk-scanner",
-          ...platforms.map(
-            (k) =>
-              ({
-                x: "x-post",
-                wechat_oa: "wechat-article",
-                xiaohongshu: "xhs-note",
-              })[k],
-          ),
-        ],
-      );
-      if (result?.blocked) throw Error(field(result.blocked, 800));
-      const report = field(result?.report, 1500);
-      const slug = "story-" + randomUUID().slice(0, 12);
-      this.db.inTransaction(() => {
-        const drafts = platforms.map((platform) => {
-          const item = Array.isArray(result.drafts)
-            ? result.drafts.find((x: any) => x?.platform === platform)
-            : null;
-          const content = {
-            platform,
-            contentType: formats[platform],
-            title: field(item?.title),
-            body: field(item?.body, 30000),
-            summary: typeof item.summary === "string" ? item.summary : "",
-            tags: Array.isArray(item.tags)
-              ? item.tags
-                  .filter((t: unknown) => typeof t === "string")
-                  .slice(0, 12)
-              : [],
-          };
-          const qualityReport = runQualityGate(content);
-          return this.db.createDraft({
-            ...content,
-            qualityReport,
-            projectSlug: slug,
-            personaId: p.id,
-            status: qualityReport.passed ? "ready_for_approval" : "draft",
-          }).id;
-        });
-        d.batches = [
-          { story, pitch, drafts, report, at: Date.now() },
-          ...d.batches,
-        ].slice(0, 40);
-        save();
-      });
+      throw Error("未知操作");
     } finally {
       this.busy.delete(p.id);
       if (translate) this.queueTranslations(p.id, retryTranslations);
     }
   }
+  async startCreation(persona: PersonaRecord, data: Record<string, unknown>) {
+    const view = await this.view(persona);
+    const scope = data.topicId ? view.topics.find(topic => topic.id === data.topicId) : view;
+    const story = data.sourceUrl
+      ? scope?.sourceStories.find(item => item.id === data.id && item.url === data.sourceUrl)
+      : scope?.stories.find(item => item.id === data.id);
+    if (!story) throw Error("线索已更新，请重新选择。");
+    const platforms = Array.isArray(data.platforms)
+      ? creationPlatforms.filter(platform => (data.platforms as unknown[]).includes(platform))
+      : [];
+    if (!platforms.length) throw Error("至少选择一个平台。");
+    const angle = typeof data.angle === "string" ? data.angle.trim() : "";
+    if (!angle || angle.length > 500) throw Error("创作方向须为 1–500 字。");
+    const notes = typeof data.notes === "string" ? data.notes.trim() : "";
+    if (notes.length > 6000) throw Error("补充说明不能超过 6000 字。");
+    const pitch = {
+      id: story.id,
+      value: "",
+      verify: "",
+      ...(data.fromPick === false ? undefined : scope?.pitches.find(item => item.id === story.id)),
+      angle,
+    };
+    return this.db.createChat(persona.id, pitch.angle.slice(0, 80), {
+      platforms, story, pitch,
+      notes,
+      proposals: {},
+      targets: {},
+    });
+  }
+
+  recordCreation(personaId: string, chatId: string, creation: CreationSession, draftIds: string[], report: string) {
+    if (!creation.story || !creation.pitch) return;
+    const desk = this.read(personaId);
+    const previous = desk.batches.find(batch => batch.chatId === chatId);
+    const at = previous?.at ?? Math.max(Date.now(), (desk.batches[0]?.at ?? 0) + 1);
+    const batch = { story: creation.story, pitch: creation.pitch, drafts: draftIds, report, at, chatId };
+    desk.batches = [batch, ...desk.batches.filter(item => item.chatId !== chatId)].slice(0, 40);
+    this.db.saveNewsroom(personaId, desk);
+  }
+
   private async generateSelection(
     scope: Selection,
     ranked: Story[],
@@ -673,6 +637,7 @@ export class Newsroom {
         '按当前关注主题，从不同事件选最多三个有独立价值、契合受众的方向，资料不足可少选。返回 {"pitches":[{"id":"原始id","angle":"具体问题式选题，40字内","value":"为何现在值得写，能帮哪类读者作什么判断","verify":"尚缺什么证据，如何核实"}]}。不得只复述标题。',
         { ...context, stories },
         ["skill-topic-evaluator", "skill-content-matrix"],
+        this.db,
       );
       if (!Array.isArray(result?.pitches)) throw Error("选题格式不完整");
       const selected: Pitch[] = [];

@@ -1,4 +1,5 @@
 import { Newsroom } from "./social/newsroom.js";
+import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
@@ -8,9 +9,12 @@ import { fileURLToPath } from "node:url";
 import { cursorCommand } from "./agent/cursor-provider.js";
 import type { CursorCommand } from "./agent/cursor-protocol.js";
 import { promptChat } from "./chat/compaction.js";
-import { ChatSessionError, PersistentChatSessions, visibleChatMessages } from "./chat/persistent-sessions.js";
+import { ChatSessionError, PersistentChatSessions, userMessageImages, visibleChatMessages } from "./chat/persistent-sessions.js";
 import { createSwiftPostChatAgent } from "./chat/swiftpost-chat-agent.js";
 import { loadConfig, type AppConfig } from "./config.js";
+import { configurePhoenix, probePhoenix, publicPhoenixSettings, traceAgentRun } from "./integrations/phoenix.js";
+import { tavilySearch } from "./integrations/tavily.js";
+import { beginCreationTurn, cancelCreationTurn, finishCreationTurn, isEditableDraft, saveCreation } from "./social/creation.js";
 import { refreshMcpServerTools } from "./mcp/agent-tools.js";
 import { approveAndPublishDraft } from "./platforms/publisher.js";
 import {
@@ -20,7 +24,8 @@ import {
 import { checkSocialPythonEnvironment } from "./platforms/python-runner.js";
 import { renderWechatHtml } from "./platforms/wechat-adapter.js";
 import { openGrokBot, xStatus } from "./platforms/x-adapter.js";
-import { getXhsLoginStatus, renderXhsCards, startXhsLogin } from "./platforms/xhs-adapter.js";
+import { clearXhsLogin, getXhsLoginStatus, renderXhsCards, startXhsLogin } from "./platforms/xhs-adapter.js";
+import { stopXhsService, stopXhsServices } from "./platforms/xhs-mcp.js";
 import {
   outputsDirectory,
   projectEnvPath,
@@ -42,7 +47,6 @@ import {
 import { runQualityGate } from "./social/quality-gate.js";
 import {
   SwiftPostDatabase,
-  type BindingMode,
   type DraftContentType,
   type McpServerRecord,
   type McpTransportType,
@@ -79,9 +83,9 @@ export async function createSwiftPostApp(options: { dbPath?: string; config?: Ap
   const database = new SwiftPostDatabase(options.dbPath);
   await ensureStarterPersona(database);
 
-  const sessions = new PersistentChatSessions(database, async (personaId) => {
+  const sessions = new PersistentChatSessions(database, async (personaId, chat) => {
     const persona = database.getPersona(personaId) ?? (await ensureStarterPersona(database));
-    return createSwiftPostChatAgent(config, database, persona);
+    return createSwiftPostChatAgent(config, database, persona, chat.creation ?? undefined);
   });
 
   const ctx: SwiftPostServerContext = {
@@ -93,7 +97,7 @@ export async function createSwiftPostApp(options: { dbPath?: string; config?: Ap
     sessions,
     reloadConfig() {
       config = loadConfig();
-      sessions.dropIdleAgents();
+      sessions.invalidateAgents();
       return config;
     },
   };
@@ -108,6 +112,7 @@ export async function createSwiftPostApp(options: { dbPath?: string; config?: Ap
     });
   });
 
+  server.once("close", stopXhsServices);
   return { server, ctx };
 }
 
@@ -136,13 +141,74 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
     if (method === "POST") {
       const body = await readJsonBody(req);
       const action = requiredString(body.action, "操作", 20);
-      if (!["settings","refresh","pitch","hide","produce","preferences","save-source","remove-source","refresh-source","save-topic","remove-topic"].includes(action)) return sendJson(res,400,{error:"不支持的操作"});
+      if (!["settings","refresh","pitch","hide","preferences","save-source","remove-source","refresh-source","save-topic","remove-topic"].includes(action)) return sendJson(res,400,{error:"不支持的操作"});
       await ctx.newsroom.run(persona, action, body);
     }
     return sendJson(res,200,await ctx.newsroom.view(persona));
   }
 
-  // Serve output artifacts (QR codes, XHS cards, WeChat rendered HTML)
+  if (pathname === "/api/newsroom/creation" && method === "POST") {
+    const persona = ctx.database.getPersona(parsedUrl.searchParams.get("personaId") || "");
+    if (!persona) return sendJson(res, 404, { error: "找不到账号组。" });
+    const body = await readJsonBody(req);
+    try {
+      const { compaction: _compaction, ...chat } = await ctx.newsroom.startCreation(persona, body);
+      return sendJson(res, 201, { chat });
+    } catch (error) {
+      return sendJson(res, 400, { error: error instanceof Error ? error.message : "无法开始创作。" });
+    }
+  }
+
+  if (pathname === "/api/integrations/tavily" && method === "GET") {
+    return sendJson(res, 200, tavilySearch(ctx.database, ctx.config).status());
+  }
+
+  if (pathname === "/api/integrations/tavily" && method === "PUT") {
+    const body = await readJsonBody(req);
+    const pool = tavilySearch(ctx.database, ctx.config);
+    try {
+      if (typeof body.keys !== "string") throw new Error("请以文本提供 Tavily Key。");
+      pool.save(body.keys);
+    } catch (error) {
+      throw new ChatSessionError((error as Error).message, 400);
+    }
+    return sendJson(res, 200, pool.status());
+  }
+
+  if (pathname === "/api/integrations/tavily/test" && method === "POST") {
+    const pool = tavilySearch(ctx.database, ctx.config);
+    try {
+      const results = await pool.search("Tavily Search API documentation", 1);
+      return sendJson(res, 200, { resultCount: results.length, status: pool.status() });
+    } catch (error) {
+      throw new ChatSessionError(error instanceof Error ? error.message : "Tavily 连接测试失败。", 502);
+    }
+  }
+
+  if (pathname === "/api/integrations/phoenix" && method === "GET") {
+    return sendJson(res, 200, publicPhoenixSettings(ctx.database));
+  }
+
+  if (pathname === "/api/integrations/phoenix" && method === "PUT") {
+    const body = await readJsonBody(req);
+    try {
+      configurePhoenix(ctx.database, body);
+    } catch (error) {
+      throw new ChatSessionError((error as Error).message, 400);
+    }
+    return sendJson(res, 200, publicPhoenixSettings(ctx.database));
+  }
+
+  if (pathname === "/api/integrations/phoenix/test" && method === "POST") {
+    try {
+      await probePhoenix(ctx.database);
+      return sendJson(res, 200, { connected: true, settings: publicPhoenixSettings(ctx.database) });
+    } catch (error) {
+      throw new ChatSessionError(error instanceof Error ? error.message : "Phoenix 连接测试失败。", 502);
+    }
+  }
+
+  // Serve output artifacts (XHS cards, WeChat rendered HTML)
   if (pathname.startsWith("/api/outputs/") && method === "GET") {
     const rel = decodeURIComponent(pathname.slice("/api/outputs/".length));
     return serveSafeFile(res, outputsDirectory, rel);
@@ -176,6 +242,7 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
       wechatAccount: await wechatAccountStatus(activePersona.id),
       pythonEnv,
       settings: publicSettings(ctx.config),
+      integrations: integrationStatus(ctx),
     });
   }
 
@@ -217,8 +284,13 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
       if (ctx.database.listPersonas().length <= 1) {
         return sendJson(res, 400, { error: "至少需要保留一个账号组。" });
       }
+      const persona = ctx.database.getPersona(personaId);
       const deleted = ctx.database.deletePersona(personaId);
       if (!deleted) return sendJson(res, 404, { error: "账号组不存在。" });
+      if (persona) {
+        clearXhsLogin(persona.id);
+        stopXhsService(persona.id);
+      }
       return sendJson(res, 200, { deleted: true });
     }
   }
@@ -232,7 +304,7 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
     const body = await readJsonBody(req);
     if (typeof body.content !== "string") return sendJson(res, 400, { error: "content 必须是字符串。" });
     await writePersonaDimension(persona.slug, dim, body.content, persona.name);
-    ctx.sessions.dropIdleAgents();
+    ctx.sessions.invalidateAgents();
     return sendJson(res, 200, { saved: true, dimension: dim });
   }
 
@@ -246,8 +318,7 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
     const updated = ctx.database.upsertPlatformBinding({
       personaId: persona.id,
       platform,
-      ...(platform === "x" ? { mode: "cursor_cli" as const, authStatus: "disconnected" as const }
-        : platform === "xiaohongshu" && body.mode === "browser_session" ? { mode: body.mode as BindingMode } : {}),
+      ...(platform === "x" ? { mode: "cursor_cli" as const, authStatus: "disconnected" as const } : {}),
       ...(typeof body.handle === "string" ? { handle: body.handle.trim().replace(/^@/, "") } : {}),
       ...(typeof body.displayName === "string" ? { displayName: body.displayName.trim() } : {}),
     });
@@ -297,10 +368,11 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
     if (!persona) return sendJson(res, 404, { error: "账号组不存在。" });
     const action = xhsActionMatch[2]!;
     if (action === "login" && method === "POST") {
-      return sendJson(res, 200, await startXhsLogin(ctx.config, persona));
+      startXhsLogin(ctx.config, ctx.database, persona);
+      return sendJson(res, 202, { started: true });
     }
     if (action === "login-status" && method === "GET") {
-      return sendJson(res, 200, await getXhsLoginStatus(ctx.database, persona));
+      return sendJson(res, 200, getXhsLoginStatus(persona));
     }
   }
 
@@ -347,6 +419,20 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
       status: "ready_for_approval",
     });
     return sendJson(res, 201, { draft });
+  }
+
+  const revisionChat = /^\/api\/drafts\/([^/]+)\/creation$/.exec(pathname);
+  if (revisionChat && method === "POST") {
+    const draft = ctx.database.getDraft(decodeURIComponent(revisionChat[1]!));
+    if (!draft) return sendJson(res, 404, { error: "稿件不存在。" });
+    if (!isEditableDraft(draft, draft.personaId)) throw new ChatSessionError("稿件已进入发布流程，无法修改。", 409);
+    const { compaction: _compaction, ...chat } = ctx.database.createChat(draft.personaId,
+      `修改 · ${(draft.title || draft.body).slice(0, 70)}`, {
+        platforms: [draft.platform],
+        targets: { [draft.platform]: { id: draft.id, revision: draft.updatedAt } },
+        proposals: {},
+      });
+    return sendJson(res, 201, { chat });
   }
 
   const draftMatch = /^\/api\/drafts\/([^/]+)$/.exec(pathname);
@@ -574,16 +660,18 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
     if (method === "GET") {
       const chat = ctx.database.getChat(chatId);
       if (!chat) return sendJson(res, 404, { error: "会话不存在。" });
+      const live = ctx.sessions.liveMessages(chatId);
       return sendJson(res, 200, {
         chat: {
           id: chat.id,
           personaId: chat.personaId,
           title: chat.title,
-          status: chat.status,
+          status: live ? "running" : chat.status,
           error: chat.error,
           createdAt: chat.createdAt,
           updatedAt: chat.updatedAt,
-          messages: visibleChatMessages(chat.messages),
+          messages: visibleChatMessages(live ?? chat.messages, chatId),
+          creation: chat.creation,
         },
       });
     }
@@ -594,38 +682,92 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
     }
   }
 
+  const chatImageMatch = /^\/api\/chats\/([^/]+)\/images\/(\d+)\/(\d+)$/.exec(pathname);
+  if (chatImageMatch && method === "GET") {
+    const chat = ctx.database.getChat(decodeURIComponent(chatImageMatch[1]!));
+    const image = userMessageImages(chat?.messages[Number(chatImageMatch[2])])[Number(chatImageMatch[3])];
+    if (!image) return sendJson(res, 404, { error: "图片不存在。" });
+    res.writeHead(200, {
+      "Content-Type": image.mimeType,
+      "Cache-Control": "private, no-store",
+      "Cross-Origin-Resource-Policy": "same-origin",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end(Buffer.from(image.data, "base64"));
+    return;
+  }
+
+  const creationSave = /^\/api\/chats\/([^/]+)\/creation\/save$/.exec(pathname);
+  if (creationSave && method === "POST") {
+    const chatId = decodeURIComponent(creationSave[1]!);
+    const body = await readJsonBody(req);
+    const chat = ctx.database.getChat(chatId);
+    if (!chat) return sendJson(res, 404, { error: "会话不存在。" });
+    if (ctx.sessions.isBusy(chatId)) throw new ChatSessionError("当前会话正在生成，请稍后再保存。", 409);
+    return sendJson(res, 200, saveCreation(ctx.database, ctx.newsroom, chat, body.previewId));
+  }
+
   const chatMsgMatch = /^\/api\/chats\/([^/]+)\/messages$/.exec(pathname);
   if (chatMsgMatch && method === "POST") {
     const chatId = decodeURIComponent(chatMsgMatch[1]!);
-    const body = await readJsonBody(req);
-    const message = requiredString(body.message, "message", 20_000);
+    const body = await readJsonBody(req, 28 * 1024 * 1024);
+    const images = parseChatImages(body.images);
+    const imageOnly = images.length > 0 && (body.message === undefined || (typeof body.message === "string" && !body.message.trim()));
+    const message = imageOnly
+      ? "请根据图片提炼可用素材，并给出写作方向。"
+      : requiredString(body.message, "创作素材", 20_000);
     const stored = ctx.database.getChat(chatId);
     if (!stored) return sendJson(res, 404, { error: "会话不存在。" });
 
     const agent = await ctx.sessions.acquire(chatId);
-    const nextTitle = stored.title === "新创作会话" ? message.slice(0, 28) : stored.title;
-    ctx.database.saveChatState(chatId, { title: nextTitle, status: "running", error: null });
+    const nextTitle = stored.title === "新创作会话" ? (imageOnly ? "图片创作" : message.slice(0, 28)) : stored.title;
     try {
-      await promptChat(agent, message);
-      ctx.database.saveChatState(chatId, {
-        title: nextTitle,
-        status: "idle",
-        error: null,
-        messages: agent.state.messages,
+      if (images.length && !agent.state.model.input.includes("image")) {
+        return sendJson(res, 422, { error: "当前模型只接收文字。请在发送按钮旁切换到支持图片的模型。" });
+      }
+      beginCreationTurn(ctx.database, stored, agent);
+      ctx.database.saveChatState(chatId, { title: nextTitle, status: "running", error: null });
+      const timer = setTimeout(() => agent.abort(), 180_000);
+      try {
+        await traceAgentRun(ctx.database, agent, stored.creation
+          ? stored.creation.story ? "swiftpost.topic_creation" : "swiftpost.draft_revision"
+          : "swiftpost.chat", message, async () => {
+          await promptChat(agent, message, images);
+          const last = agent.state.messages.findLast(item => item.role === "assistant") as AssistantMessage | undefined;
+          if (!last || last.stopReason === "error" || last.stopReason === "aborted") {
+            throw new Error(last?.stopReason === "aborted" ? "生成已中断，可以继续对话。" : last?.errorMessage || "模型未返回回答。");
+          }
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      const creation = finishCreationTurn(stored, agent);
+      ctx.database.inTransaction(() => {
+        ctx.database.saveChatState(chatId, {
+          title: nextTitle,
+          status: "idle",
+          error: null,
+          messages: agent.state.messages,
+        });
+        if (creation) ctx.database.saveChatCreation(chatId, creation);
       });
       return sendJson(res, 200, {
         chatId,
         title: nextTitle,
-        messages: visibleChatMessages(agent.state.messages),
+        messages: visibleChatMessages(agent.state.messages, chatId),
+        creation: creation ?? stored.creation,
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      cancelCreationTurn(agent);
       ctx.database.saveChatState(chatId, {
         status: "error",
         error: msg,
         messages: agent.state.messages,
       });
-      return sendJson(res, 500, { error: msg, messages: visibleChatMessages(agent.state.messages) });
+      return sendJson(res, error instanceof ChatSessionError ? error.statusCode : 500, {
+        error: msg, messages: visibleChatMessages(agent.state.messages, chatId),
+      });
     } finally {
       ctx.sessions.release(chatId);
     }
@@ -657,7 +799,7 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
       bearerToken: typeof body.bearerToken === "string" && body.bearerToken.trim() ? body.bearerToken.trim() : null,
       description: typeof body.description === "string" ? body.description.trim() : "",
     });
-    ctx.sessions.dropIdleAgents();
+    ctx.sessions.invalidateAgents();
     return sendJson(res, 201, { server: publicMcpServer(created) });
   }
 
@@ -675,13 +817,13 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
         ...(typeof body.description === "string" ? { description: body.description.trim() } : {}),
       });
       if (!updated) return sendJson(res, 404, { error: "MCP 不存在。" });
-      ctx.sessions.dropIdleAgents();
+      ctx.sessions.invalidateAgents();
       return sendJson(res, 200, { server: publicMcpServer(updated) });
     }
     if (method === "DELETE") {
       const deleted = ctx.database.deleteMcpServer(id);
       if (!deleted) return sendJson(res, 400, { error: "MCP 不存在或属于系统内置 MCP 无法删除。" });
-      ctx.sessions.dropIdleAgents();
+      ctx.sessions.invalidateAgents();
       return sendJson(res, 200, { deleted: true });
     }
   }
@@ -690,13 +832,13 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
   if (mcpRefreshMatch && method === "POST") {
     const id = decodeURIComponent(mcpRefreshMatch[1]!);
     const updated = await refreshMcpServerTools(ctx.database, id);
-    ctx.sessions.dropIdleAgents();
+    ctx.sessions.invalidateAgents();
     return sendJson(res, 200, { server: publicMcpServer(updated) });
   }
 
   // ---------------- Settings & Cursor Provider ----------------
   if (pathname === "/api/settings" && method === "GET") {
-    return sendJson(res, 200, { settings: publicSettings(ctx.config) });
+    return sendJson(res, 200, { settings: publicSettings(ctx.config), integrations: integrationStatus(ctx) });
   }
   if (pathname === "/api/settings" && method === "POST") {
     const body = await readJsonBody(req);
@@ -712,9 +854,10 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
         updates[envKey] = body[field].trim();
       }
     }
+    if (typeof body.modelImages === "boolean") updates.PI_MODEL_IMAGES = String(body.modelImages);
     await updateLocalEnv(updates);
     const next = ctx.reloadConfig();
-    return sendJson(res, 200, { settings: publicSettings(next) });
+    return sendJson(res, 200, { settings: publicSettings(next), integrations: integrationStatus(ctx) });
   }
 
   const cursorMatch = /^\/api\/cursor\/(status|login|logout|models)$/.exec(pathname);
@@ -744,8 +887,16 @@ function publicSettings(config: AppConfig) {
     provider: config.provider,
     model: config.model,
     apiBaseUrl: config.apiBaseUrl ?? "",
+    modelImages: config.modelImages === true,
     hasApiKey: Boolean(process.env.PI_API_KEY || process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY),
     webPort: config.webPort,
+  };
+}
+
+function integrationStatus(ctx: SwiftPostServerContext) {
+  return {
+    tavily: tavilySearch(ctx.database, ctx.config).status(),
+    phoenix: publicPhoenixSettings(ctx.database),
   };
 }
 
@@ -841,11 +992,22 @@ async function readJsonBody(req: IncomingMessage, limit = 2 * 1024 * 1024): Prom
   }
 }
 
-function parseLocalDraftImage(value: unknown) {
+function parseChatImages(value: unknown): ImageContent[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 4) {
+    throw new ChatSessionError("每条消息最多添加 4 张图片。", 400);
+  }
+  return value.map((item) => {
+    const { bytes, extension } = parseLocalDraftImage(item, 5);
+    return { type: "image", mimeType: extension === ".png" ? "image/png" : "image/jpeg", data: bytes.toString("base64") };
+  });
+}
+
+function parseLocalDraftImage(value: unknown, maxMegabytes = 10) {
   const match = typeof value === "string" && /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
   if (!match) throw new ChatSessionError("请选择 JPG 或 PNG 格式的图片。", 400);
   const bytes = Buffer.from(match[2]!, "base64");
-  if (bytes.length > 10 * 1024 * 1024) throw new ChatSessionError("请选择 10 MB 以内的图片。", 413);
+  if (bytes.length > maxMegabytes * 1024 * 1024) throw new ChatSessionError(`请选择 ${maxMegabytes} MB 以内的图片。`, 413);
   const png = match[1] === "png";
   const signature = png ? "89504e470d0a1a0a" : "ffd8ff";
   if (!bytes.subarray(0, signature.length / 2).equals(Buffer.from(signature, "hex"))) {
@@ -885,6 +1047,7 @@ if (isMain) {
   });
   const shutdown = async () => {
     server.close();
+    stopXhsServices();
     await ctx.sessions.shutdown();
     ctx.database.close();
     process.exit(0);

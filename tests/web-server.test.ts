@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
 import { createSwiftPostApp } from "../src/web-server.js";
 
 const tempDirs: string[] = [];
@@ -57,6 +58,84 @@ describe("web server API & human-approval publish guard", () => {
         body: JSON.stringify({}),
       });
       expect(blocked.status).toBe(400);
+    } finally {
+      server.close();
+      ctx.database.close();
+    }
+  });
+
+  it("exposes integration settings and creation chat endpoints", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "swiftpost-api-"));
+    tempDirs.push(dir);
+    const { server, ctx } = await createSwiftPostApp({
+      dbPath: path.join(dir, "swiftpost.db"),
+      config: loadConfig({}),
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const request = (pathname: string, method: string, body?: unknown) =>
+      fetch(`${baseUrl}${pathname}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+
+    try {
+      const overview = await fetch(`${baseUrl}/api/overview`).then((r) => r.json());
+      expect(overview.integrations.tavily).toMatchObject({ savedCount: 0, environmentCount: 0, keys: [] });
+      expect(overview.integrations.phoenix).toMatchObject({ enabled: false, project: "swiftpost" });
+      expect(overview.integrations.phoenix).not.toHaveProperty("apiKey");
+      expect(await fetch(`${baseUrl}/api/settings`).then((r) => r.json()))
+        .toMatchObject({ integrations: { tavily: { savedCount: 0 }, phoenix: { project: "swiftpost" } } });
+
+      expect((await request("/api/integrations/tavily", "PUT", { keys: 42 })).status).toBe(400);
+      const savedTavily = await request("/api/integrations/tavily", "PUT", {
+        keys: "tvly-aaaaaaaaaaaa\ntvly-bbbbbbbbbbbb",
+      });
+      expect(savedTavily.status).toBe(200);
+      expect(await savedTavily.json()).toMatchObject({ savedCount: 2 });
+      expect(await fetch(`${baseUrl}/api/integrations/tavily`).then((r) => r.json()))
+        .toMatchObject({ savedCount: 2 });
+
+      expect((await request("/api/integrations/phoenix", "PUT", { url: "ftp://bad" })).status).toBe(400);
+      const savedPhoenix = await request("/api/integrations/phoenix", "PUT", {
+        enabled: true,
+        url: "http://localhost:6006/",
+        endpoint: "http://localhost:6006/v1/traces",
+        project: "swiftpost-test",
+        apiKey: "phx-secret",
+        captureContent: true,
+      });
+      expect(savedPhoenix.status).toBe(200);
+      expect(await savedPhoenix.json()).toMatchObject({
+        enabled: true,
+        url: "http://localhost:6006",
+        endpoint: "http://localhost:6006/v1/traces",
+        project: "swiftpost-test",
+        captureContent: true,
+        hasApiKey: true,
+      });
+
+      const personaId = overview.activePersona.id;
+      const created = await fetch(`${baseUrl}/api/drafts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ personaId, platform: "x", body: "待修改的稿件。" }),
+      }).then((r) => r.json());
+      const revision = await request(`/api/drafts/${created.draft.id}/creation`, "POST", {});
+      expect(revision.status).toBe(201);
+      const { chat } = await revision.json();
+      expect(chat.creation).toMatchObject({
+        platforms: ["x"],
+        targets: { x: { id: created.draft.id } },
+        proposals: {},
+      });
+      const loadedChat = await fetch(`${baseUrl}/api/chats/${chat.id}`).then((r) => r.json());
+      expect(loadedChat.chat.creation).toMatchObject({ platforms: ["x"] });
+      expect((await request(`/api/chats/${chat.id}/creation/save`, "POST", { previewId: "bad" })).status)
+        .toBe(409);
     } finally {
       server.close();
       ctx.database.close();
