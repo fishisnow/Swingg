@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SwiftPost</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/variables.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div id="shell">
+    <aside id="rail"></aside>
+    <main>
+      <header id="toolbar"></header>
+      <div id="page" tabindex="-1"></div>
+    </main>
+    <aside id="review" hidden></aside>
+  </div>
+  <div id="menu" popover="auto"></div>
+  <dialog id="dialog"></dialog>
+  <dialog id="palette">
+    <form method="dialog">
+      <input id="palette-query" type="search" placeholder="跳到线索、稿件或执行命令" autocomplete="off" aria-label="命令面板">
+      <div id="palette-list" role="listbox"></div>
+    </form>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

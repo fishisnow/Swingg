@@ -1,0 +1,35 @@
+{
+  "name": "swiftpost",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local macOS social-media operations agent powered by Pi Agent Core for X, WeChat OA, and Xiaohongshu.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "dev": "node --import tsx src/web-server.ts",
+    "web": "node --import tsx src/web-server.ts",
+    "cursor": "node --import tsx src/cursor-cli.ts",
+    "setup:social": "node scripts/setup-social-venv.mjs",
+    "desktop:update": "node --import tsx desktop/update-local.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.5.0",
+    "@earendil-works/pi-ai": "1.5.0",
+    "@earendil-works/pi-coding-agent": "1.5.0",
+    "@earendil-works/pi-schema": "1.5.0",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@rahularya01/pi-cursor": "1.4.39",
+    "@sinclair/typebox": "0.34.52",
+    "wechat-official-account-mcp": "3.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "tsx": "latest",
+    "typescript": "latest",
+    "vitest": "latest"
+  }
+}

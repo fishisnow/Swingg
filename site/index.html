@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SwiftPost · 本机社媒工作台</title>
+  <meta name="description" content="SwiftPost 是面向中文创作者的 macOS 社媒工作台。从 RSS 订阅里找线索，为 X、微信公众号和小红书分别起草，发布前由你确认。">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="variables.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <header class="top">
+    <a class="brand" href="#top">
+      <img src="mark.svg" alt="" width="22" height="22">
+      <span>SwiftPost</span>
+    </a>
+    <nav>
+      <a href="#desk">工作台</a>
+      <a href="#flow">流程</a>
+      <a href="#start">开始使用</a>
+    </nav>
+    <a class="open" href="http://127.0.0.1:4320/">打开工作台</a>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <p class="kicker">macOS 本机工作台</p>
+      <h1>从订阅里找线索。<br>写完，由你确认。</h1>
+      <p class="lead">SwiftPost 把近三天的 RSS 线索、三个平台的草稿和人工审阅放在同一张桌子上。数据留在这台 Mac，发布键也留在你手里。</p>
+      <div class="actions">
+        <a class="primary" href="#start">在本机安装</a>
+        <a class="ghost" href="#desk">看工作台怎么排</a>
+      </div>
+    </section>
+
+    <section class="desk-wrap" id="desk" aria-label="工作台布局示意">
+      <div class="desk">
+        <aside>
+          <div class="who"><span>主</span>主账号组</div>
+          <b>选题</b>
+          <span>进行中</span>
+          <span>自由创作</span>
+          <span>稿件库</span>
+          <span>平台账号</span>
+        </aside>
+        <div class="work">
+          <header>
+            <strong>选题工作台</strong>
+            <small>23 个订阅源 · 近三天</small>
+          </header>
+          <article>
+            <small>华尔街见闻 · 12/30 13:55</small>
+            <p>字节加码世界模型，从视频生成走向机器人训练</p>
+            <div class="row"><span>略过</span><span class="pick">用这条</span></div>
+          </article>
+          <article>
+            <small>华尔街见闻 · 12/30 13:51</small>
+            <p>全球流动性困局的最后一公里：2027Q2能否迎来反转？</p>
+            <div class="row"><span>略过</span><span class="pick">用这条</span></div>
+          </article>
+          <article>
+            <small>虎嗅 · 12/30 13:44</small>
+            <p>港中深女孩的悲剧：优秀背后，是深不见底的内耗</p>
+            <div class="row"><span>略过</span><span class="pick">用这条</span></div>
+          </article>
+        </div>
+        <aside class="review">
+          <strong>审阅</strong>
+          <small>X 短帖草稿</small>
+          <p>同一条线索会按平台重写。确认之前，稿件停在稿件库。</p>
+          <span class="confirm">确认提交</span>
+        </aside>
+      </div>
+    </section>
+
+    <section class="flow" id="flow">
+      <h2>一张桌子，三步走完</h2>
+      <ol>
+        <li>
+          <strong>选题</strong>
+          <p>打开即显示近三天订阅流。可按主题、来源筛选，也可为订阅打开本机双语阅读。</p>
+        </li>
+        <li>
+          <strong>起草</strong>
+          <p>选中线索后，分别为 X、微信公众号和小红书重写。也可自由创作或手写。</p>
+        </li>
+        <li>
+          <strong>确认</strong>
+          <p>稿件经过质检和预览。向平台提交必须人工确认，公众号先进入草稿箱。</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="notes">
+      <article>
+        <strong>本机保存</strong>
+        <p>数据库、浏览器会话、账号画像和导出文件都在项目目录。Apple 翻译在本机运行。</p>
+      </article>
+      <article>
+        <strong>账号组分开</strong>
+        <p>每个账号组各自保存平台连接、写作风格、目标读者和创作历史。</p>
+      </article>
+      <article>
+        <strong>模型可选</strong>
+        <p>默认可登录 Cursor。也可以改用 DeepSeek 或其他 OpenAI 兼容网关。</p>
+      </article>
+    </section>
+
+    <section class="start" id="start">
+      <h2>在这台 Mac 上开始</h2>
+      <p>需要 macOS 14+、Node.js 22.19+，以及可用的 Xcode Swift 工具链。社媒脚本需要 Python 3。</p>
+      <pre><code>npm ci
+npm run setup:social
+npm run desktop:update</code></pre>
+      <p>更新命令会把应用安装到 <code>~/Applications/SwiftPost.app</code>。开发时可运行 <code>npm run dev</code>，再打开本地工作台。</p>
+    </section>
+  </main>
+
+  <footer>
+    <span>SwiftPost</span>
+    <span>本地运行 · 人工确认后提交</span>
+  </footer>
+</body>
+</html>

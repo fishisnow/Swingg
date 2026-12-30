@@ -1,0 +1,123 @@
+import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { Agent } from "@earendil-works/pi-agent-core";
+import { createProvider, envApiKeyAuth, type Model } from "@earendil-works/pi-ai";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import type { AgentTool, FinishTurn } from "@earendil-works/pi-agent-core";
+import type { AppConfig } from "../config.js";
+import { systemPromptPath } from "../project-paths.js";
+import { cursorProvider } from "./cursor-provider.js";
+
+export interface SocialAgentOptions {
+  tools?: AgentTool<any>[];
+  editorialPrompt?: string;
+  systemPromptAppend?: string;
+  finishTurn?: FinishTurn;
+  maxTurns?: number;
+}
+
+export async function createSocialAgent(config: AppConfig, options: SocialAgentOptions = {}): Promise<Agent> {
+  const models = await resolveModels(config);
+  const model = models.getModel(config.provider, config.model);
+  if (!model) {
+    const examples = models.getModels(config.provider).slice(0, 8).map((item) => item.id);
+    const hint = examples.length > 0 ? ` Known ${config.provider} models: ${examples.join(", ")}.` : "";
+    const customHint = config.apiBaseUrl ? "" : " For OpenAI-compatible gateways, set PI_BASE_URL and PI_API_KEY.";
+    throw new Error(`Unknown Pi model: ${config.provider}/${config.model}.${hint}${customHint}`);
+  }
+
+  const systemPrompt = options.editorialPrompt ?? [
+    await readFile(systemPromptPath, "utf8"),
+    options.systemPromptAppend?.trim(),
+  ].filter(Boolean).join("\n\n");
+
+  const tools = options.tools ?? [];
+  const allowed = new Set(tools.map((tool) => tool.name));
+  let turnCount = 0;
+  const maxTurns = options.maxTurns;
+  const userFinishTurn = options.finishTurn;
+
+  const finishTurn: FinishTurn | undefined = (maxTurns == null && !userFinishTurn)
+    ? undefined
+    : async (turn, signal) => {
+      if (turn.message.stopReason === "error" || turn.message.stopReason === "aborted") return undefined;
+      if (userFinishTurn) {
+        const decision = await userFinishTurn(turn, signal);
+        if (decision) return decision;
+      }
+      if (maxTurns != null) {
+        turnCount += 1;
+        if (turnCount >= maxTurns) return { action: "end" };
+      }
+      return undefined;
+    };
+
+  return new Agent({
+    initialState: {
+      systemPrompt,
+      model,
+      thinkingLevel: "medium",
+      tools,
+    },
+    streamFn: models.streamSimple.bind(models),
+    sessionId: randomUUID(),
+    toolExecution: "parallel",
+    ...(finishTurn ? { finishTurn } : {}),
+    beforeToolCall: async ({ toolCall }) => {
+      if (!allowed.has(toolCall.name)) {
+        return { block: true, reason: `Tool ${toolCall.name} is not allowed by SwiftPost safety policy.` };
+      }
+      return undefined;
+    },
+  });
+}
+
+async function resolveModels(config: AppConfig) {
+  const models = builtinModels();
+  if (config.provider === "cursor") {
+    models.setProvider(await cursorProvider(config.model));
+    return models;
+  }
+  if (!config.apiBaseUrl) return models;
+
+  const baseUrl = config.apiBaseUrl.replace(/\/+$/, "");
+  const apiKeyEnvNames = [
+    "PI_API_KEY",
+    `${config.provider.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`,
+    "OPENAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+  ];
+  const isQwen = /qwen/i.test(config.provider) || /qwen/i.test(config.model);
+  const customModel: Model<"openai-completions"> = {
+    id: config.model,
+    name: config.model,
+    api: "openai-completions",
+    provider: config.provider,
+    baseUrl,
+    reasoning: isQwen,
+    input: ["text"],
+    cost: {
+      input: config.modelCostInputPerMillion ?? 0,
+      output: config.modelCostOutputPerMillion ?? 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    },
+    contextWindow: 0,
+    maxTokens: Number.NaN,
+    compat: {
+      supportsStore: false,
+      supportsDeveloperRole: false,
+      ...(isQwen ? { thinkingFormat: "qwen" as const } : {}),
+    },
+  };
+  models.setProvider(createProvider({
+    id: config.provider,
+    name: config.provider,
+    baseUrl,
+    auth: { apiKey: envApiKeyAuth("Pi API key", apiKeyEnvNames) },
+    models: [customModel],
+    api: openAICompletionsApi(),
+  }));
+  return models;
+}
