@@ -102,7 +102,7 @@ function assistantError(message: AssistantMessage) {
   return message.stopReason === "error" || message.stopReason === "aborted";
 }
 
-const contentTools = new Set(["tavily_search", "read_skill", "check_content_quality", "get_creation_drafts", "propose_platform_draft", "render_creation_cards"]);
+const contentTools = new Set(["tavily_search", "web_fetch", "read_skill", "check_content_quality", "get_creation_drafts", "propose_platform_draft", "render_creation_cards"]);
 
 export async function traceAgentRun<T>(
   database: SwiftPostDatabase | undefined,

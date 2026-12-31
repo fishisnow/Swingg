@@ -8,6 +8,7 @@ const RESERVED_TOOL_NAMES = new Set([
   "update_persona_memory",
   "list_available_skills",
   "read_skill",
+  "web_fetch",
   "check_content_quality",
   "render_xhs_cards",
   "render_wechat_html",

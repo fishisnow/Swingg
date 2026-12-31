@@ -1,7 +1,7 @@
 import { newsroomScreen, newsroomActions, threadScreen, reviewPane } from "./newsroom.js";
 import { $, api, post, button, esc, icon, input, modal, notify, popup, platforms, draftStatus } from "./ui.js";
 import { draftScreen, draftActions } from "./drafts.js";
-import { accountScreen, settingsScreen, connectionActions } from "./connections.js";
+import { accountScreen, settingsScreen, connectionActions, thinkingLabel } from "./connections.js";
 import { renderMarkdown } from "./markdown.js";
 
 if (window.webkit?.messageHandlers?.openPlatform) document.documentElement.classList.add("native");
@@ -9,6 +9,7 @@ if (window.webkit?.messageHandlers?.openPlatform) document.documentElement.class
 const state = {
   view: "desk",
   topicId: "",
+  topicSearch: "",
   account: localStorage.getItem("swiftpost.personaId") || "",
   chat: null,
   draft: null,
@@ -152,7 +153,7 @@ async function addComposerImages(files) {
 }
 
 const toolLabels = {
-  read_skill: "查阅创作技能", tavily_search: "Tavily 联网搜索", get_creation_drafts: "读取原稿",
+  read_skill: "查阅创作技能", tavily_search: "Tavily 联网搜索", web_fetch: "抓取网页", get_creation_drafts: "读取原稿",
   propose_platform_draft: "生成候选稿并质检", check_content_quality: "检查稿件",
   render_creation_cards: "生成小红书图卡",
 };
@@ -233,6 +234,7 @@ function writeScreen() {
   const busy = state.sending.has(key) || state.chat?.status === "running";
   const images = pendingImages(key);
   const modelName = state.data.settings.model === "auto" ? "自动" : state.data.settings.model;
+  const thinkingName = thinkingLabel(state.data.settings.thinkingLevel || "medium");
   return `<div class="write ${messages.length ? "ongoing" : "start"}">
     ${creationBrief(state.chat)}
     ${
@@ -253,7 +255,7 @@ function writeScreen() {
         <div class="composer-meta">
           <input id="compose-image-input" type="file" accept="image/jpeg,image/png" multiple hidden>
           <button type="button" class="compose-add" data-action="add-compose-images" title="添加图片 · 可粘贴或拖入" aria-label="添加图片" ${busy ? "disabled" : ""}>${icon("image")}</button>
-          <button type="button" class="compose-model" data-action="model" title="${esc(modelName)}" aria-label="写作模型 · ${esc(modelName)}"><span class="clip">${esc(modelName)}</span>${icon("down")}</button>
+          <button type="button" class="compose-model" data-action="model" title="写作模型 · ${esc(modelName)} · ${esc(thinkingName)}" aria-label="写作模型 · ${esc(modelName)} · ${esc(thinkingName)}"><span class="clip compose-model-name">${esc(modelName)}</span><span class="compose-thinking">· ${esc(thinkingName)}</span>${icon("down")}</button>
           <button class="send" type="submit" title="发送 ⌘ ↵" aria-label="发送" ${busy || state.readingImages.has(key) ? "disabled" : ""}>${icon("send")}</button>
         </div>
       </form>
@@ -493,7 +495,7 @@ async function switchAccount(account) {
   const previous = state.account;
   state.account = account;
   try {
-    if (await refresh()) navigate("desk", { chat: null, draft: null, platform: "all", feedSource: "", topicId: "", expandedPicks: undefined, threadAt: 0, leadId: "", reviewOpen: false });
+    if (await refresh()) navigate("desk", { chat: null, draft: null, platform: "all", feedSource: "", topicId: "", topicSearch: "", expandedPicks: undefined, threadAt: 0, leadId: "", reviewOpen: false });
   } catch (error) {
     state.account = previous;
     throw error;
@@ -584,7 +586,7 @@ const actions = {
   nav: (id) => navigate(id, id === "write"
     ? { chat: null, draft: null, leadId: "", reviewOpen: false }
     : id === "drafts" ? { draft: null, leadId: "" }
-    : id === "desk" ? { draft: null }
+    : id === "desk" ? { draft: null, topicSearch: "" }
     : { draft: null, leadId: "", reviewOpen: false }),
   model: connections.provider,
   "add-compose-images": () => $("compose-image-input").click(),

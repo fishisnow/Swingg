@@ -8,10 +8,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cursorCommand } from "./agent/cursor-provider.js";
 import type { CursorCommand } from "./agent/cursor-protocol.js";
+import { resolveModelCapabilities } from "./agent/create-social-agent.js";
 import { promptChat } from "./chat/compaction.js";
 import { ChatSessionError, PersistentChatSessions, userMessageImages, visibleChatMessages } from "./chat/persistent-sessions.js";
 import { createSwiftPostChatAgent } from "./chat/swiftpost-chat-agent.js";
-import { loadConfig, type AppConfig } from "./config.js";
+import { isThinkingLevel, loadConfig, thinkingLevels, type AppConfig } from "./config.js";
 import { configurePhoenix, probePhoenix, publicPhoenixSettings, traceAgentRun } from "./integrations/phoenix.js";
 import { tavilySearch } from "./integrations/tavily.js";
 import { beginCreationTurn, cancelCreationTurn, finishCreationTurn, isEditableDraft, saveCreation } from "./social/creation.js";
@@ -241,7 +242,7 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
       wechatThemes,
       wechatAccount: await wechatAccountStatus(activePersona.id),
       pythonEnv,
-      settings: publicSettings(ctx.config),
+      settings: await publicSettings(ctx.config),
       integrations: integrationStatus(ctx),
     });
   }
@@ -838,14 +839,18 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
 
   // ---------------- Settings & Cursor Provider ----------------
   if (pathname === "/api/settings" && method === "GET") {
-    return sendJson(res, 200, { settings: publicSettings(ctx.config), integrations: integrationStatus(ctx) });
+    return sendJson(res, 200, { settings: await publicSettings(ctx.config), integrations: integrationStatus(ctx) });
   }
   if (pathname === "/api/settings" && method === "POST") {
     const body = await readJsonBody(req);
+    if (typeof body.thinkingLevel === "string" && !isThinkingLevel(body.thinkingLevel)) {
+      return sendJson(res, 400, { error: `思考深度必须是：${thinkingLevels.join("、")}。` });
+    }
     const updates: Record<string, string> = {};
     const keys: Array<[string, string]> = [
       ["provider", "PI_PROVIDER"],
       ["model", "PI_MODEL"],
+      ["thinkingLevel", "PI_THINKING_LEVEL"],
       ["apiBaseUrl", "PI_BASE_URL"],
       ["apiKey", "PI_API_KEY"],
     ];
@@ -857,7 +862,20 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
     if (typeof body.modelImages === "boolean") updates.PI_MODEL_IMAGES = String(body.modelImages);
     await updateLocalEnv(updates);
     const next = ctx.reloadConfig();
-    return sendJson(res, 200, { settings: publicSettings(next), integrations: integrationStatus(ctx) });
+    return sendJson(res, 200, { settings: await publicSettings(next), integrations: integrationStatus(ctx) });
+  }
+
+  if (pathname === "/api/model-capabilities" && method === "GET") {
+    const provider = (parsedUrl.searchParams.get("provider") || ctx.config.provider).trim();
+    const model = (parsedUrl.searchParams.get("model") || ctx.config.model).trim();
+    const baseUrl = parsedUrl.searchParams.get("baseUrl");
+    const candidate: AppConfig = {
+      ...ctx.config,
+      provider,
+      model,
+      apiBaseUrl: baseUrl !== null ? baseUrl.trim() || undefined : ctx.config.apiBaseUrl,
+    };
+    return sendJson(res, 200, await resolveModelCapabilities(candidate));
   }
 
   const cursorMatch = /^\/api\/cursor\/(status|login|logout|models)$/.exec(pathname);
@@ -882,10 +900,13 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
   sendJson(res, 404, { error: "Not Found" });
 }
 
-function publicSettings(config: AppConfig) {
+async function publicSettings(config: AppConfig) {
+  const capabilities = await resolveModelCapabilities(config);
   return {
     provider: config.provider,
     model: config.model,
+    thinkingLevel: capabilities.thinkingLevel,
+    thinkingLevels: capabilities.supportedThinkingLevels,
     apiBaseUrl: config.apiBaseUrl ?? "",
     modelImages: config.modelImages === true,
     hasApiKey: Boolean(process.env.PI_API_KEY || process.env.DEEPSEEK_API_KEY || process.env.OPENAI_API_KEY),

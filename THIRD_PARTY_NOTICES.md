@@ -29,3 +29,8 @@ code is bundled with SwiftPost.
 SwiftPost's chat Markdown preview vendors `marked` v18.0.11
 (`web/vendor/marked.esm.js`), licensed under the MIT License.
 See `web/vendor/marked.LICENSE.txt` for details.
+
+SwiftPost's `web_fetch` tool adapts the HTTP(S) fetch policy, output format and
+HTML-to-Markdown conversion approach from DeepSeek Harness
+(`@deepseek-ai/dsh-web-fetch-http` and `@deepseek-ai/dsh-tool-web`),
+licensed under the MIT License. See `design/DeepSeek-Harness-LICENSE` for details.

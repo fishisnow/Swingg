@@ -3,10 +3,18 @@ import { loadEnvFile } from "node:process";
 import { parseTavilyKeys } from "./integrations/tavily.js";
 import { projectEnvPath, socialVenvPython } from "./project-paths.js";
 
+export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type ThinkingLevel = (typeof thinkingLevels)[number];
+
+export function isThinkingLevel(value: unknown): value is ThinkingLevel {
+  return typeof value === "string" && (thinkingLevels as readonly string[]).includes(value);
+}
+
 export interface AppConfig {
   provider: string;
   tavilyApiKeys?: string[];
   model: string;
+  thinkingLevel: ThinkingLevel;
   apiBaseUrl: string | undefined;
   timezone: string;
   webPort: number;
@@ -28,6 +36,7 @@ export function loadConfig(env?: NodeJS.ProcessEnv): AppConfig {
   }
   const provider = source.PI_PROVIDER?.trim() || "cursor";
   const model = source.PI_MODEL?.trim() || (provider === "cursor" ? "auto" : "deepseek-chat");
+  const thinkingLevel = parseThinkingLevel(source.PI_THINKING_LEVEL);
   const modelCostInputPerMillion = optionalNonNegativeNumber(
     source.MODEL_COST_INPUT_PER_MILLION,
     "MODEL_COST_INPUT_PER_MILLION",
@@ -43,6 +52,7 @@ export function loadConfig(env?: NodeJS.ProcessEnv): AppConfig {
     provider,
     tavilyApiKeys: parseTavilyKeys([source.TAVILY_API_KEYS, source.TAVILY_API_KEY].filter(Boolean).join("\n")),
     model,
+    thinkingLevel,
     apiBaseUrl: optional(source.PI_BASE_URL),
     ...(source.PI_MODEL_IMAGES === "true" ? { modelImages: true } : {}),
     timezone: source.APP_TIMEZONE?.trim() || "Asia/Shanghai",
@@ -68,6 +78,15 @@ export function loadLocalEnv(): void {
 function optional(value: string | undefined): string | undefined {
   const normalized = value?.trim();
   return normalized || undefined;
+}
+
+function parseThinkingLevel(value: string | undefined): ThinkingLevel {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) return "medium";
+  if (!isThinkingLevel(normalized)) {
+    throw new Error(`PI_THINKING_LEVEL must be one of: ${thinkingLevels.join(", ")}.`);
+  }
+  return normalized;
 }
 
 function optionalNonNegativeNumber(value: string | undefined, name: string): number | undefined {

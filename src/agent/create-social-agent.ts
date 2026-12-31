@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { Agent } from "@earendil-works/pi-agent-core";
-import { createProvider, envApiKeyAuth, type Model } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, createProvider, envApiKeyAuth, getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { AgentTool, FinishTurn } from "@earendil-works/pi-agent-core";
-import type { AppConfig } from "../config.js";
+import type { AppConfig, ThinkingLevel } from "../config.js";
 import { systemPromptPath } from "../project-paths.js";
 import { cursorProvider } from "./cursor-provider.js";
 
@@ -15,6 +15,64 @@ export interface SocialAgentOptions {
   systemPromptAppend?: string;
   finishTurn?: FinishTurn;
   maxTurns?: number;
+}
+
+export interface ModelCapabilities {
+  reasoning: boolean;
+  supportedThinkingLevels: ThinkingLevel[];
+  thinkingLevel: ThinkingLevel;
+}
+
+let builtinModelCache: ReturnType<typeof builtinModels> | undefined;
+
+function allBuiltinModels() {
+  return (builtinModelCache ??= builtinModels()).getModels();
+}
+
+export function thinkingLevelMapForModelId(modelId: string, provider?: string) {
+  const id = modelId.trim().toLowerCase();
+  if (!id) return undefined;
+  const models = allBuiltinModels();
+  const exact = models.filter((model) => model.id.toLowerCase() === id);
+  const match = exact.find((model) => provider && model.provider === provider) ?? exact[0];
+  if (match?.thinkingLevelMap) return match.thinkingLevelMap;
+  const prefixed = models
+    .filter((model) => model.thinkingLevelMap && id.startsWith(model.id.toLowerCase()))
+    .sort((a, b) => b.id.length - a.id.length);
+  return prefixed[0]?.thinkingLevelMap;
+}
+
+const capabilityCache = new Map<string, { at: number; value: ModelCapabilities }>();
+const capabilityTtlMs = 5 * 60_000;
+
+export async function resolveModelCapabilities(config: AppConfig): Promise<ModelCapabilities> {
+  const key = [
+    config.provider,
+    config.model,
+    config.apiBaseUrl ?? "",
+    config.thinkingLevel,
+  ].join("\n");
+  const cached = capabilityCache.get(key);
+  if (cached && Date.now() - cached.at < capabilityTtlMs) return cached.value;
+  let value: ModelCapabilities;
+  try {
+    const models = await resolveModels(config);
+    const model = models.getModel(config.provider, config.model);
+    if (!model) {
+      value = { reasoning: false, supportedThinkingLevels: ["off"], thinkingLevel: "off" };
+    } else {
+      const supported = getSupportedThinkingLevels(model) as ThinkingLevel[];
+      value = {
+        reasoning: model.reasoning,
+        supportedThinkingLevels: supported.length ? supported : ["off"],
+        thinkingLevel: clampThinkingLevel(model, config.thinkingLevel) as ThinkingLevel,
+      };
+    }
+  } catch {
+    value = { reasoning: false, supportedThinkingLevels: ["off"], thinkingLevel: "off" };
+  }
+  capabilityCache.set(key, { at: Date.now(), value });
+  return value;
 }
 
 export async function createSocialAgent(config: AppConfig, options: SocialAgentOptions = {}): Promise<Agent> {
@@ -55,7 +113,7 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
     initialState: {
       systemPrompt,
       model,
-      thinkingLevel: "medium",
+      thinkingLevel: config.thinkingLevel,
       tools,
     },
     streamFn: models.streamSimple.bind(models),
@@ -87,13 +145,14 @@ async function resolveModels(config: AppConfig) {
     "DEEPSEEK_API_KEY",
   ];
   const isQwen = /qwen/i.test(config.provider) || /qwen/i.test(config.model);
+  const thinkingLevelMap = thinkingLevelMapForModelId(config.model, config.provider);
   const customModel: Model<"openai-completions"> = {
     id: config.model,
     name: config.model,
     api: "openai-completions",
     provider: config.provider,
     baseUrl,
-    reasoning: isQwen,
+    reasoning: true,
     input: config.modelImages ? ["text", "image"] : models.getModel(config.provider, config.model)?.input ?? ["text"],
     cost: {
       input: config.modelCostInputPerMillion ?? 0,
@@ -103,6 +162,7 @@ async function resolveModels(config: AppConfig) {
     },
     contextWindow: 0,
     maxTokens: Number.NaN,
+    ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
     compat: {
       supportsStore: false,
       supportsDeveloperRole: false,

@@ -17,6 +17,8 @@ import {
 
 const providers = { cursor: "Cursor 订阅", deepseek: "DeepSeek API", openai: "自定义服务" };
 const providerLabel = (provider) => providers[provider] || provider;
+const thinkingLabels = { off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
+export const thinkingLabel = (level) => thinkingLabels[level] || level;
 function tavilyStatus(status) {
   if (!status) return "";
   const keys = (status.keys || [])
@@ -125,7 +127,7 @@ export function settingsScreen(state) {
   if (state.settings === "model") {
     const usingCursor = s.provider === "cursor";
     html = `<div class="rows">
-      ${row("写作模型", `${providerLabel(s.provider)} · ${s.model}`, button("provider", "配置", "down"))}
+      ${row("写作模型", `${providerLabel(s.provider)} · ${s.model} · ${thinkingLabel(s.thinkingLevel || "medium")}`, button("provider", "配置", "down"))}
       ${
         usingCursor
           ? `${row("Cursor 订阅", "当前写作模型来源，用于选题、精选和创作对话", button("cursor", "检查状态", "", "", "status"))}
@@ -148,6 +150,7 @@ export function settingsScreen(state) {
     const phoenixDetail = `${phoenix?.enabled ? "已启用" : "未启用"} · 项目 ${phoenix?.project || "swiftpost"}`;
     html = `<div class="rows">${row("X 发布", "通过 Grok Bot 或 Cursor CLI 交接稿件。", button("nav", "管理", "next", "", "accounts"), "x")}
       ${row("Tavily 联网搜索", tavilyDetail, button("tavily", "管理", "next"), "search")}
+      ${row("网页抓取", "内置 web_fetch，读取 HTTP(S) 网页原文并转为 Markdown，无需密钥。", "", "desk")}
       ${row("Phoenix 追踪", phoenixDetail, button("phoenix", "管理", "next"), "radio")}
       ${mcpServers
         .filter((s) => s.id !== "x-official-mcp")
@@ -178,17 +181,24 @@ export function connectionActions({ state, navigate, refresh, render }) {
   }
   async function settings(values) {
     if (!values.apiKey) delete values.apiKey;
-    await post("settings", { ...values, modelImages: values.provider !== "cursor" && values.modelImages === "on" });
+    await post("settings", {
+      ...values,
+      modelImages: values.provider !== "cursor" && values.modelImages === "on",
+    });
     await reload("已保存");
   }
   function provider() {
     const s = state.data.settings;
     const usingCursor = s.provider === "cursor";
+    const levels = Array.isArray(s.thinkingLevels) && s.thinkingLevels.length ? s.thinkingLevels : Object.keys(thinkingLabels);
+    const thinkingOptions = Object.fromEntries(levels.map((level) => [level, thinkingLabel(level)]));
     modal(
       "写作模型",
       `<label>模型来源${choice("provider", providers, s.provider)}</label>
         <small id="provider-hint">${usingCursor ? "使用 Cursor 订阅授权，无需填写 API 地址和密钥。" : "使用自定义 API 服务，不使用 Cursor 订阅。"}</small>` +
         input("模型", "model", s.model, usingCursor ? "auto，或输入 Cursor 模型 ID" : "输入模型名称") +
+        `<label>思考深度<div id="thinking-options">${choice("thinkingLevel", thinkingOptions, s.thinkingLevel || levels[0])}</div></label>
+        <small id="thinking-hint"></small>` +
         `<div id="custom">${input("服务地址", "apiBaseUrl", s.apiBaseUrl)}${input("密钥", "apiKey", "", "留空保留已有密钥", "password")}
           <label class="switch"><input type="checkbox" name="modelImages" ${s.modelImages ? "checked" : ""}>自定义模型支持图片输入</label>
         </div>`,
@@ -196,6 +206,13 @@ export function connectionActions({ state, navigate, refresh, render }) {
       settings,
     );
     const form = $("dialog").querySelector("form");
+    let currentLevels = levels;
+    let capabilitySeq = 0;
+    let capabilityTimer;
+    const hint = () => {
+      if (currentLevels.length === 1 && currentLevels[0] === "off") return "当前模型不支持思考档位。";
+      return `当前模型支持：${currentLevels.map(thinkingLabel).join(" / ")}。`;
+    };
     const update = () => {
       const cursor = form.elements.provider.value === "cursor";
       $("custom").hidden = cursor;
@@ -203,14 +220,44 @@ export function connectionActions({ state, navigate, refresh, render }) {
         ? "使用 Cursor 订阅授权，无需填写 API 地址和密钥。"
         : "使用自定义 API 服务，不使用 Cursor 订阅。";
       form.elements.model.placeholder = cursor ? "auto，或输入 Cursor 模型 ID" : "输入模型名称";
+      $("thinking-hint").textContent = hint();
+    };
+    const refreshThinking = () => {
+      clearTimeout(capabilityTimer);
+      capabilityTimer = setTimeout(async () => {
+        const seq = ++capabilitySeq;
+        const provider = form.elements.provider.value;
+        const model = form.elements.model.value.trim();
+        if (!model) return;
+        try {
+          const caps = await api(
+            "model-capabilities?provider=" + encodeURIComponent(provider) +
+            "&model=" + encodeURIComponent(model) +
+            "&baseUrl=" + encodeURIComponent(form.elements.apiBaseUrl.value || ""),
+          );
+          if (seq !== capabilitySeq || !form.isConnected) return;
+          currentLevels = Array.isArray(caps.supportedThinkingLevels) && caps.supportedThinkingLevels.length
+            ? caps.supportedThinkingLevels
+            : ["off"];
+          const options = Object.fromEntries(currentLevels.map((level) => [level, thinkingLabel(level)]));
+          const current = form.elements.thinkingLevel?.value || "";
+          const next = currentLevels.includes(current) ? current : (caps.thinkingLevel || currentLevels[0]);
+          $("thinking-options").innerHTML = choice("thinkingLevel", options, next);
+          $("thinking-hint").textContent = hint();
+        } catch {}
+      }, 250);
     };
     update();
+    refreshThinking();
+    form.elements.model.oninput = refreshThinking;
+    form.elements.apiBaseUrl.oninput = refreshThinking;
     form.elements.provider.onchange = () => {
       const next = form.elements.provider.value;
       form.elements.modelImages.checked = next === s.provider && s.modelImages;
       form.elements.model.value =
         next === s.provider ? s.model : { cursor: "auto", deepseek: "deepseek-chat", openai: "" }[next];
       update();
+      refreshThinking();
     };
   }
   function x() {

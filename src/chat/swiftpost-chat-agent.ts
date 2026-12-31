@@ -2,6 +2,7 @@ import type { Agent } from "@earendil-works/pi-agent-core";
 import { createSocialAgent } from "../agent/create-social-agent.js";
 import type { AppConfig } from "../config.js";
 import { createTavilyTool } from "../integrations/tavily.js";
+import { createWebFetchTool } from "../integrations/web-fetch.js";
 import { creationTools, loadCreationRules, type CreationSession } from "../social/creation.js";
 import { createMcpAgentTools } from "../mcp/agent-tools.js";
 import { formatPersonaProfilePrompt, readPersonaProfile } from "../social/profiles.js";
@@ -25,15 +26,18 @@ export async function createSwiftPostChatAgent(
 
   const socialTools = createSocialTools(config, database, persona);
   const tavily = createTavilyTool(database, config);
+  const webFetch = createWebFetchTool(config);
   const agent: Agent = await createSocialAgent(config, {
     ...(creation ? { maxTurns: 12 } : {}),
     tools: creation ? [
       ...socialTools.filter(tool => ["read_skill", "list_available_skills", "check_content_quality"].includes(tool.name)),
       tavily,
+      webFetch,
       ...creationTools(config, creation, () => agent),
     ] : [
       ...socialTools,
       tavily,
+      webFetch,
       ...createMcpAgentTools(database.listMcpServers().filter(server => server.id !== "x-official-mcp")),
     ],
     systemPromptAppend: [

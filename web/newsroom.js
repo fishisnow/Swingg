@@ -73,6 +73,43 @@ const feedStories = (scope, source) => source
   : scope.stories;
 const newsroomViews = ["desk", "topics", "factory", "subscriptions", "thread"];
 
+function topicSearchForm(query) {
+  return `<div class="topic-search" role="search">
+    ${icon("search")}
+    <input id="topic-search-input" type="search" name="q" value="${esc(query)}" placeholder="输入关键词，自动搜索近三天订阅线索…" aria-label="搜索近三天订阅线索" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <button type="button" id="topic-search-clear" data-action="clear-topic-search" class="icon-only" title="清除搜索" aria-label="清除搜索" ${query ? "" : "hidden"}>${icon("close")}</button>
+  </div>`;
+}
+
+function filterStories(stories, query) {
+  const tokens = [...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean))];
+  if (!tokens.length) return stories;
+  return stories.filter((story) => {
+    const text = [story.title, story.summary, story.source, story.translation?.title, story.translation?.summary]
+      .filter(Boolean)
+      .join("\n")
+      .toLowerCase();
+    return tokens.every((token) => text.includes(token));
+  });
+}
+
+function streamEmptyHtml(topic, source) {
+  const manageFeeds = button("nav", "管理订阅", "settings", "", "subscriptions");
+  const emptyAction = source ? button("source-pick", "查看全部来源")
+    : topic?.region ? manageFeeds : topic ? button("edit-topic", "编辑主题关键词", "edit", "", topic.id) : manageFeeds;
+  return `<div class="empty">${icon("radio")}<h2>近三天暂无匹配线索</h2>${emptyAction}</div>`;
+}
+
+function streamListHtml(stories, query, leadId, empty) {
+  if (query) {
+    const matched = filterStories(stories, query);
+    return matched.length
+      ? matched.map((story) => lead(story, undefined, leadId === story.id)).join("")
+      : `<div class="empty">${icon("search")}<h2>近三天没有匹配的线索</h2><p>换个关键词，或清除搜索查看全部线索。</p>${button("clear-topic-search", "清除搜索")}</div>`;
+  }
+  return stories.map((story) => lead(story, undefined, leadId === story.id)).join("") || empty;
+}
+
 export function threadScreen({ data, threadAt }) {
   const batch = (data.desk.batches || []).find((item) => item.at === threadAt) || data.desk.batches[0];
   if (!batch)
@@ -193,11 +230,13 @@ export function newsroomScreen(state) {
     const current = (topic?.id || "") === id;
     return `<button type="button" data-action="topic-pick" data-id="${esc(id)}" class="${current ? "selected" : ""}" aria-pressed="${current}">${esc(name)}</button>`;
   }).join("");
-  const emptyAction = source ? button("source-pick", "查看全部来源")
-    : topic?.region ? manageFeeds : topic ? button("edit-topic", "编辑主题关键词", "edit", "", topic.id) : manageFeeds;
-  const empty = `<div class="empty">${icon("radio")}<h2>近三天暂无匹配线索</h2>${emptyAction}</div>`;
+  const empty = streamEmptyHtml(topic, source);
+  const query = (state.topicSearch || "").trim();
+  const matchedStories = filterStories(stories, query);
+  const searchForm = topicSearchForm(query);
+  const header = `<header><div><h1>选题工作台</h1>${status}</div><div class="actions">${button("nav", "管理主题", "", "", "topics")}${manageFeeds}${refresh}</div></header>`;
   return `<section class="column sheet newsroom">
-    <header><div><h1>选题工作台</h1>${status}</div><div class="actions">${button("nav", "管理主题", "", "", "topics")}${manageFeeds}${refresh}</div></header>
+    ${header}
     ${busy}
     <nav class="topic-tabs" aria-label="关注主题">${topicTabs}</nav>
     ${scope.stories.length || scope.error ? `<section class="ai-selection" aria-labelledby="ai-selection-title">
@@ -208,10 +247,11 @@ export function newsroomScreen(state) {
       ${picks.length ? `<div id="ai-picks" ${showPicks ? "" : "hidden"}>${picks.map((pick) => lead(pick.story, pick, leadId === pick.id)).join("")}</div>` : ""}
     </section>` : ""}
     <section class="subscription-stream" aria-labelledby="stream-title">
-      <header><div><h2 id="stream-title">订阅线索</h2><small>近三天 · ${stories.length} 条</small></div>
+      <header><div><h2 id="stream-title">订阅线索</h2><small id="stream-count">近三天 · ${stories.length} 条${query ? ` · 匹配 ${matchedStories.length} 条` : ""}</small></div>
         ${button("source-menu", source ? sourceName(source) : "全部来源", "down")}</header>
+      ${searchForm}
       ${translating}${issue ? `<small role="status">${esc(issue)}</small>` : ""}
-      ${stories.map((story) => lead(story, undefined, leadId === story.id)).join("") || empty}
+      <div id="stream-list">${streamListHtml(stories, query, leadId, empty)}</div>
     </section>
   </section>`;
 }
@@ -226,6 +266,37 @@ export function newsroomActions({ state, navigate, render, refresh, openCreation
     render();
     $("page").scrollTop = scroll;
   }
+  function updateStreamResults() {
+    const list = $("stream-list");
+    if (!list) return;
+    const d = get();
+    const topic = currentTopic();
+    const source = selectedSource(d, state.feedSource, topic);
+    const stories = feedStories(topic || d, source);
+    const query = (state.topicSearch || "").trim();
+    const count = $("stream-count");
+    if (count) count.textContent = `近三天 · ${stories.length} 条${query ? ` · 匹配 ${filterStories(stories, query).length} 条` : ""}`;
+    list.innerHTML = streamListHtml(stories, query, state.leadId, streamEmptyHtml(topic, source));
+  }
+  function clearSearch() {
+    state.topicSearch = "";
+    const input = $("topic-search-input");
+    if (input) {
+      input.value = "";
+      input.focus({ preventScroll: true });
+    }
+    const clear = $("topic-search-clear");
+    if (clear) clear.hidden = true;
+    updateStreamResults();
+  }
+  document.addEventListener("input", (event) => {
+    const input = event.target;
+    if (!input || input.id !== "topic-search-input") return;
+    state.topicSearch = input.value;
+    const clear = $("topic-search-clear");
+    if (clear) clear.hidden = !input.value;
+    updateStreamResults();
+  });
   const disclosure = () =>
     `<details class="product-info"><summary aria-label="写作模型数据说明" title="写作模型数据说明">${icon("info")}</summary>
       <small>生成选题或稿件时，写作模型会收到当前账号组画像、选中素材和补充说明。请勿填写敏感信息。</small>
@@ -258,7 +329,8 @@ export function newsroomActions({ state, navigate, render, refresh, openCreation
       !state.data ||
       !newsroomViews.includes(state.view) ||
       $("dialog").open ||
-      $("menu").matches(":popover-open")
+      $("menu").matches(":popover-open") ||
+      (state.view === "desk" && state.topicSearch)
     )
       return;
     const id = state.account,
@@ -340,6 +412,7 @@ export function newsroomActions({ state, navigate, render, refresh, openCreation
   }
 
   return {
+    "clear-topic-search": () => clearSearch(),
     scan: () => run("refresh"),
     pass: (id) => run("hide", { id, topicId: currentTopic()?.id }),
     inspect: async (id) => {
