@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { cursorCommand } from "./agent/cursor-provider.js";
 import type { CursorCommand } from "./agent/cursor-protocol.js";
 import { resolveModelCapabilities } from "./agent/create-social-agent.js";
+import { listProviderModels } from "./agent/model-catalog.js";
 import { promptChat } from "./chat/compaction.js";
 import { ChatSessionError, PersistentChatSessions, userMessageImages, visibleChatMessages } from "./chat/persistent-sessions.js";
 import { createSwinggChatAgent } from "./chat/swingg-chat-agent.js";
@@ -857,7 +858,6 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
     const updates: Record<string, string> = {};
     const keys: Array<[string, string]> = [
       ["provider", "PI_PROVIDER"],
-      ["model", "PI_MODEL"],
       ["thinkingLevel", "PI_THINKING_LEVEL"],
       ["apiBaseUrl", "PI_BASE_URL"],
       ["apiKey", "PI_API_KEY"],
@@ -867,10 +867,50 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
         updates[envKey] = body[field].trim();
       }
     }
+    let models: string[] | undefined;
+    if (body.models !== undefined) {
+      if (!Array.isArray(body.models) || body.models.some((item) => typeof item !== "string")) {
+        return sendJson(res, 400, { error: "模型列表格式不正确。" });
+      }
+      models = [...new Set(body.models.map((item) => item.trim()).filter(Boolean))];
+      if (!models.length) return sendJson(res, 400, { error: "请至少启用一个模型。" });
+      if (models.length > 100) return sendJson(res, 400, { error: "最多只能启用 100 个模型。" });
+      if (models.some((id) => id.length > 200)) {
+        return sendJson(res, 400, { error: "模型名称不能超过 200 个字符。" });
+      }
+    }
+    const requestedModel = typeof body.model === "string" ? body.model.trim() : undefined;
+    let activeModel = requestedModel || ctx.config.model;
+    if (models) {
+      if (!models.includes(activeModel)) {
+        if (requestedModel) return sendJson(res, 400, { error: "当前使用的模型必须在已启用的模型列表中。" });
+        activeModel = models[0]!;
+      }
+      updates.PI_MODELS = JSON.stringify(models);
+      updates.PI_MODEL = activeModel;
+    } else if (requestedModel) {
+      const enabled = [...new Set([ctx.config.model, ...(ctx.config.models ?? [])])];
+      if (!enabled.includes(requestedModel)) {
+        return sendJson(res, 400, { error: "请先在设置中启用该模型。" });
+      }
+      updates.PI_MODEL = requestedModel;
+    }
     if (typeof body.modelImages === "boolean") updates.PI_MODEL_IMAGES = String(body.modelImages);
     await updateLocalEnv(updates);
     const next = ctx.reloadConfig();
     return sendJson(res, 200, { settings: await publicSettings(next), integrations: integrationStatus(ctx) });
+  }
+
+  if (pathname === "/api/models" && method === "GET") {
+    const provider = (parsedUrl.searchParams.get("provider") || ctx.config.provider).trim();
+    const baseUrlParam = parsedUrl.searchParams.get("baseUrl");
+    const baseUrl = baseUrlParam !== null ? baseUrlParam.trim() || undefined : ctx.config.apiBaseUrl;
+    const apiKey = parsedUrl.searchParams.get("apiKey")?.trim() || undefined;
+    try {
+      return sendJson(res, 200, { models: await listProviderModels({ provider, baseUrl, apiKey }) });
+    } catch (error) {
+      return sendJson(res, 502, { error: error instanceof Error ? error.message : "读取模型列表失败。" });
+    }
   }
 
   if (pathname === "/api/model-capabilities" && method === "GET") {
@@ -913,6 +953,7 @@ async function publicSettings(config: AppConfig) {
   return {
     provider: config.provider,
     model: config.model,
+    models: config.models,
     thinkingLevel: capabilities.thinkingLevel,
     thinkingLevels: capabilities.supportedThinkingLevels,
     apiBaseUrl: config.apiBaseUrl ?? "",

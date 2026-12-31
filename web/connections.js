@@ -10,6 +10,7 @@ import {
   choice,
   modal,
   notify,
+  popup,
   row,
   tabs,
   platforms,
@@ -127,7 +128,7 @@ export function settingsScreen(state) {
   if (state.settings === "model") {
     const usingCursor = s.provider === "cursor";
     html = `<div class="rows">
-      ${row("写作模型", `${providerLabel(s.provider)} · ${s.model} · ${thinkingLabel(s.thinkingLevel || "medium")}`, button("provider", "配置", "down"))}
+      ${row("写作模型", `${providerLabel(s.provider)} · ${s.model} · ${thinkingLabel(s.thinkingLevel || "medium")}${Array.isArray(s.models) && s.models.length > 1 ? ` · 已启用 ${s.models.length} 个模型` : ""}`, button("provider", "配置", "down"))}
       ${
         usingCursor
           ? `${row("Cursor 订阅", "当前写作模型来源，用于选题、精选和创作对话", button("cursor", "检查状态", "", "", "status"))}
@@ -179,39 +180,118 @@ export function connectionActions({ state, navigate, refresh, render }) {
     if (await refresh()) render();
     if (message) notify(message);
   }
-  async function settings(values) {
+  async function settings(values, form) {
     if (!values.apiKey) delete values.apiKey;
+    const data = new FormData(form);
+    const models = [...new Set(data.getAll("modelOption").map(String).map((id) => id.trim()).filter(Boolean))];
+    const model = String(data.get("model") || "").trim();
+    if (!models.length) throw Error("请至少启用一个模型。");
+    if (!model || !models.includes(model)) throw Error("请选择当前使用的模型。");
     await post("settings", {
-      ...values,
+      provider: values.provider,
+      model,
+      models,
+      thinkingLevel: values.thinkingLevel,
+      apiBaseUrl: values.apiBaseUrl ?? "",
+      ...(values.apiKey ? { apiKey: values.apiKey } : {}),
       modelImages: values.provider !== "cursor" && values.modelImages === "on",
     });
     await reload("已保存");
   }
   function provider() {
     const s = state.data.settings;
-    const usingCursor = s.provider === "cursor";
+    const originalModels = Array.isArray(s.models) && s.models.length ? s.models : [s.model];
+    const defaults = { cursor: "auto", deepseek: "deepseek-chat", openai: "" };
     const levels = Array.isArray(s.thinkingLevels) && s.thinkingLevels.length ? s.thinkingLevels : Object.keys(thinkingLabels);
     const thinkingOptions = Object.fromEntries(levels.map((level) => [level, thinkingLabel(level)]));
     modal(
       "写作模型",
       `<label>模型来源${choice("provider", providers, s.provider)}</label>
-        <small id="provider-hint">${usingCursor ? "使用 Cursor 订阅授权，无需填写 API 地址和密钥。" : "使用自定义 API 服务，不使用 Cursor 订阅。"}</small>` +
-        input("模型", "model", s.model, usingCursor ? "auto，或输入 Cursor 模型 ID" : "输入模型名称") +
-        `<label>思考深度<div id="thinking-options">${choice("thinkingLevel", thinkingOptions, s.thinkingLevel || levels[0])}</div></label>
-        <small id="thinking-hint"></small>` +
-        `<div id="custom">${input("服务地址", "apiBaseUrl", s.apiBaseUrl)}${input("密钥", "apiKey", "", "留空保留已有密钥", "password")}
+        <small id="provider-hint">${s.provider === "cursor" ? "使用 Cursor 订阅授权，无需填写 API 地址和密钥。" : "使用自定义 API 服务，不使用 Cursor 订阅。"}</small>
+        <div id="custom">${input("服务地址", "apiBaseUrl", s.apiBaseUrl)}${input("密钥", "apiKey", "", "留空保留已有密钥", "password")}
           <label class="switch"><input type="checkbox" name="modelImages" ${s.modelImages ? "checked" : ""}>自定义模型支持图片输入</label>
-        </div>`,
+        </div>
+        <div class="model-section">
+          <div class="model-section-head"><b>模型列表</b><button type="button" id="model-refresh">刷新</button></div>
+          <div id="model-list" class="model-list" role="group" aria-label="可用模型"></div>
+          <small id="model-list-hint"></small>
+          <div class="model-add"><input id="model-manual" placeholder="输入模型 ID 后添加" autocomplete="off"><button type="button" id="model-add">添加</button></div>
+        </div>
+        <label>思考深度<div id="thinking-options">${choice("thinkingLevel", thinkingOptions, s.thinkingLevel || levels[0])}</div></label>
+        <small id="thinking-hint"></small>`,
       "保存",
       settings,
     );
     const form = $("dialog").querySelector("form");
+    const modelList = $("model-list");
+    const listHint = $("model-list-hint");
+    const manualInput = $("model-manual");
+    const modelState = {
+      available: [],
+      selected: new Set(originalModels),
+      active: s.model,
+      loading: false,
+      error: "",
+      seq: 0,
+    };
     let currentLevels = levels;
     let capabilitySeq = 0;
     let capabilityTimer;
+    let loadTimer;
     const hint = () => {
       if (currentLevels.length === 1 && currentLevels[0] === "off") return "当前模型不支持思考档位。";
       return `当前模型支持：${currentLevels.map(thinkingLabel).join(" / ")}。`;
+    };
+    const renderModels = () => {
+      const infos = new Map(modelState.available.map((item) => [item.id, item]));
+      const ids = [...new Set([...modelState.available.map((item) => item.id), ...modelState.selected])];
+      if (!modelState.selected.has(modelState.active)) {
+        modelState.active = ids.find((id) => modelState.selected.has(id)) || "";
+      }
+      modelList.innerHTML =
+        ids
+          .map((id) => {
+            const info = infos.get(id);
+            const checked = modelState.selected.has(id);
+            const name = info?.name && info.name !== id ? `<small>${esc(info.name)}</small>` : "";
+            return `<div class="model-option">
+              <label><input type="checkbox" name="modelOption" value="${esc(id)}" ${checked ? "checked" : ""}><span class="model-name">${esc(id)}</span>${name}</label>
+              <label class="model-active" title="当前使用"><input type="radio" name="model" value="${esc(id)}" ${id === modelState.active ? "checked" : ""} ${checked ? "" : "disabled"}>当前</label>
+            </div>`;
+          })
+          .join("") || `<small>没有可选的模型，请手动输入模型 ID。</small>`;
+      listHint.textContent = modelState.loading
+        ? "正在读取模型列表…"
+        : modelState.error
+          ? modelState.error
+          : `已启用 ${modelState.selected.size} 个模型，勾选后可在此处或创作输入框的模型标签中切换当前模型。`;
+    };
+    const loadModels = (immediate = false) => {
+      clearTimeout(loadTimer);
+      const run = async () => {
+        const seq = ++modelState.seq;
+        modelState.loading = true;
+        modelState.error = "";
+        renderModels();
+        try {
+          const params = new URLSearchParams({ provider: form.elements.provider.value });
+          const baseUrl = form.elements.apiBaseUrl.value.trim();
+          const apiKey = form.elements.apiKey.value.trim();
+          if (baseUrl) params.set("baseUrl", baseUrl);
+          if (apiKey) params.set("apiKey", apiKey);
+          const result = await api("models?" + params.toString());
+          if (seq !== modelState.seq || !form.isConnected) return;
+          modelState.available = Array.isArray(result.models) ? result.models : [];
+        } catch (error) {
+          if (seq !== modelState.seq || !form.isConnected) return;
+          modelState.available = [];
+          modelState.error = error.message || "读取模型列表失败，可手动输入模型 ID。";
+        }
+        modelState.loading = false;
+        renderModels();
+      };
+      if (immediate) return run();
+      loadTimer = setTimeout(run, 400);
     };
     const update = () => {
       const cursor = form.elements.provider.value === "cursor";
@@ -219,7 +299,6 @@ export function connectionActions({ state, navigate, refresh, render }) {
       $("provider-hint").textContent = cursor
         ? "使用 Cursor 订阅授权，无需填写 API 地址和密钥。"
         : "使用自定义 API 服务，不使用 Cursor 订阅。";
-      form.elements.model.placeholder = cursor ? "auto，或输入 Cursor 模型 ID" : "输入模型名称";
       $("thinking-hint").textContent = hint();
     };
     const refreshThinking = () => {
@@ -227,7 +306,7 @@ export function connectionActions({ state, navigate, refresh, render }) {
       capabilityTimer = setTimeout(async () => {
         const seq = ++capabilitySeq;
         const provider = form.elements.provider.value;
-        const model = form.elements.model.value.trim();
+        const model = modelState.active;
         if (!model) return;
         try {
           const caps = await api(
@@ -247,18 +326,82 @@ export function connectionActions({ state, navigate, refresh, render }) {
         } catch {}
       }, 250);
     };
-    update();
-    refreshThinking();
-    form.elements.model.oninput = refreshThinking;
-    form.elements.apiBaseUrl.oninput = refreshThinking;
-    form.elements.provider.onchange = () => {
-      const next = form.elements.provider.value;
-      form.elements.modelImages.checked = next === s.provider && s.modelImages;
-      form.elements.model.value =
-        next === s.provider ? s.model : { cursor: "auto", deepseek: "deepseek-chat", openai: "" }[next];
-      update();
+    const addModel = () => {
+      const id = manualInput.value.trim();
+      if (!id) return;
+      if (id.length > 200) {
+        notify("模型名称不能超过 200 个字符。");
+        return;
+      }
+      modelState.selected.add(id);
+      if (!modelState.active) modelState.active = id;
+      manualInput.value = "";
+      renderModels();
       refreshThinking();
     };
+    modelList.addEventListener("change", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement)) return;
+      if (target.name === "modelOption") {
+        if (target.checked) modelState.selected.add(target.value);
+        else modelState.selected.delete(target.value);
+        if (target.checked && !modelState.selected.has(modelState.active)) modelState.active = target.value;
+        if (!modelState.selected.has(modelState.active)) {
+          modelState.active = [...modelState.selected][0] || "";
+        }
+        renderModels();
+        refreshThinking();
+      } else if (target.name === "model") {
+        modelState.active = target.value;
+        refreshThinking();
+      }
+    });
+    $("model-add").onclick = addModel;
+    manualInput.onkeydown = (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      addModel();
+    };
+    $("model-refresh").onclick = () => {
+      void loadModels(true);
+    };
+    form.elements.apiBaseUrl.oninput = () => {
+      void loadModels();
+      refreshThinking();
+    };
+    form.elements.apiKey.oninput = () => {
+      void loadModels();
+    };
+    form.elements.provider.onchange = () => {
+      const next = form.elements.provider.value;
+      const nextModel = next === s.provider ? s.model : defaults[next] || "";
+      const nextModels = next === s.provider ? originalModels : nextModel ? [nextModel] : [];
+      modelState.selected = new Set(nextModels);
+      modelState.active = nextModel;
+      modelState.available = [];
+      modelState.error = "";
+      form.elements.modelImages.checked = next === s.provider && s.modelImages;
+      update();
+      renderModels();
+      refreshThinking();
+      void loadModels(true);
+    };
+    update();
+    renderModels();
+    refreshThinking();
+    void loadModels(true);
+  }
+  function modelPicker(_, trigger) {
+    const s = state.data.settings;
+    const models = Array.isArray(s.models) && s.models.length ? s.models : [s.model];
+    popup(
+      trigger,
+      `<small>写作模型</small>` +
+        models
+          .map((id) => button("select-model", id === "auto" ? "自动" : id, id === s.model ? "tick" : "", "clip", id))
+          .join("") +
+        `<hr>${button("provider", "管理模型…", "settings")}`,
+    );
   }
   function x() {
     const binding = state.data.bindings.find((b) => b.platform === "x");
@@ -528,6 +671,14 @@ export function connectionActions({ state, navigate, refresh, render }) {
     },
     "settings-tab": (settings) => navigate("settings", { settings }),
     provider,
+    model: modelPicker,
+    "select-model": async (id) => {
+      if (id === state.data.settings.model) return;
+      const result = await post("settings", { model: id });
+      state.data.settings = result.settings;
+      notify(`已切换为 ${id === "auto" ? "自动" : id}`);
+      render();
+    },
     x,
     probe,
     qr,

@@ -812,6 +812,44 @@ dialog footer { justify-content: flex-end; border-top: var(--line); }
 }
 .switch { display: inline-flex; align-items: center; flex-direction: row; gap: 8px; }
 .switch input { width: auto; accent-color: var(--color-graphite-ink); }
+.model-section { display: grid; gap: 8px; }
+.model-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.model-section-head b { font: var(--caption); font-weight: var(--font-weight-semibold); }
+.model-section-head button { padding: 4px 8px; }
+.model-list {
+  display: grid;
+  gap: 2px;
+  max-height: 200px;
+  overflow: auto;
+  padding: 4px;
+  border: var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.model-list > small { padding: 8px; color: var(--muted); }
+.model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+}
+.model-option:hover { background: var(--wash); }
+.model-option label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: var(--font-weight-regular);
+}
+.model-option input { width: auto; margin: 0; accent-color: var(--color-graphite-ink); }
+.model-option .model-name { overflow-wrap: anywhere; }
+.model-option small { color: var(--muted); font-weight: var(--font-weight-regular); }
+.model-option .model-active { flex: none; color: var(--muted); }
+.model-add { display: flex; gap: 8px; }
+.model-add input { flex: 1; min-width: 0; }
+.model-add button { flex: none; }
 .thread-drafts { display: grid; gap: 0; }
 .wechat-cover { display: grid; gap: 8px; }
 dialog:has(.wechat-review) { width: min(760px, 92%); }

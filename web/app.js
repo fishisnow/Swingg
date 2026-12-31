@@ -484,6 +484,7 @@ async function sendMessage(text) {
   idea.disabled = true;
   let chat;
   let optimisticMessage;
+  let baselineMessages = 0;
   let pollStopped = false;
   let pollTimer;
   const pollLive = async () => {
@@ -501,6 +502,7 @@ async function sendMessage(text) {
     state.inputs.delete(original);
     state.images.delete(original);
     state.chat = chat;
+    baselineMessages = chat.messages?.length || 0;
     key = conversationKey();
     state.sending.add(key);
     const attachments = images.map((image) => image.url);
@@ -543,11 +545,20 @@ async function sendMessage(text) {
     pollStopped = true;
     clearTimeout(pollTimer);
     state.pending.delete(key);
-    state.inputs.set(key, text);
-    if (images.length) state.images.set(key, images);
+    let persisted = false;
     if (state.chat && (state.chat.id === chat?.id || conversationKey() === key)) {
       const saved = await api("chats/" + state.chat.id).catch(() => null);
-      if (saved && state.chat?.id === saved.chat.id) Object.assign(state.chat, saved.chat);
+      if (saved && state.chat?.id === saved.chat.id) {
+        Object.assign(state.chat, saved.chat);
+        const messages = saved.chat.messages || [];
+        const lastUser = messages.findLast((message) => message.role === "user");
+        persisted = messages.length > baselineMessages &&
+          sameUserMessage(lastUser, { role: "user", text: text || optimisticMessage?.text || "", images: Array(images.length).fill("") });
+      }
+    }
+    if (!persisted) {
+      state.inputs.set(key, text);
+      if (images.length) state.images.set(key, images);
     }
     notify(error.message);
   } finally {
@@ -661,7 +672,7 @@ const actions = {
     : id === "drafts" ? { draft: null, leadId: "" }
     : id === "desk" ? { draft: null, topicSearch: "" }
     : { draft: null, leadId: "", reviewOpen: false }),
-  model: connections.provider,
+  model: connections.model,
   "add-compose-images": () => $("compose-image-input").click(),
   "remove-compose-image": (id) => {
     const key = conversationKey();

@@ -89,6 +89,7 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
     await readFile(systemPromptPath, "utf8"),
     options.systemPromptAppend?.trim(),
   ].filter(Boolean).join("\n\n");
+  const thinkingLevel = clampThinkingLevel(model, config.thinkingLevel) as ThinkingLevel;
 
   const tools = options.tools ?? [];
   const allowed = new Set(tools.map((tool) => tool.name));
@@ -113,7 +114,7 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
     initialState: {
       systemPrompt,
       model,
-      thinkingLevel: config.thinkingLevel,
+      thinkingLevel,
       tools,
     },
     streamFn: models.streamSimple.bind(models),
@@ -131,8 +132,9 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
 
 async function resolveModels(config: AppConfig) {
   const models = builtinModels();
+  const configured = [...new Set([config.model, ...(config.models ?? [])].map((id) => id.trim()).filter(Boolean))];
   if (config.provider === "cursor") {
-    models.setProvider(await cursorProvider(config.model));
+    models.setProvider(await cursorProvider(configured, config.model));
     return models;
   }
   if (!config.apiBaseUrl) return models;
@@ -144,37 +146,39 @@ async function resolveModels(config: AppConfig) {
     "OPENAI_API_KEY",
     "DEEPSEEK_API_KEY",
   ];
-  const isQwen = /qwen/i.test(config.provider) || /qwen/i.test(config.model);
-  const thinkingLevelMap = thinkingLevelMapForModelId(config.model, config.provider);
-  const customModel: Model<"openai-completions"> = {
-    id: config.model,
-    name: config.model,
-    api: "openai-completions",
-    provider: config.provider,
-    baseUrl,
-    reasoning: true,
-    input: config.modelImages ? ["text", "image"] : models.getModel(config.provider, config.model)?.input ?? ["text"],
-    cost: {
-      input: config.modelCostInputPerMillion ?? 0,
-      output: config.modelCostOutputPerMillion ?? 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    },
-    contextWindow: 0,
-    maxTokens: Number.NaN,
-    ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
-    compat: {
-      supportsStore: false,
-      supportsDeveloperRole: false,
-      ...(isQwen ? { thinkingFormat: "qwen" as const } : {}),
-    },
-  };
+  const customModels: Model<"openai-completions">[] = configured.map((modelId) => {
+    const isQwen = /qwen/i.test(config.provider) || /qwen/i.test(modelId);
+    const thinkingLevelMap = thinkingLevelMapForModelId(modelId, config.provider);
+    return {
+      id: modelId,
+      name: modelId,
+      api: "openai-completions",
+      provider: config.provider,
+      baseUrl,
+      reasoning: true,
+      input: config.modelImages ? ["text", "image"] : models.getModel(config.provider, modelId)?.input ?? ["text"],
+      cost: {
+        input: config.modelCostInputPerMillion ?? 0,
+        output: config.modelCostOutputPerMillion ?? 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+      },
+      contextWindow: 0,
+      maxTokens: Number.NaN,
+      ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+      compat: {
+        supportsStore: false,
+        supportsDeveloperRole: false,
+        ...(isQwen ? { thinkingFormat: "qwen" as const } : {}),
+      },
+    };
+  });
   models.setProvider(createProvider({
     id: config.provider,
     name: config.provider,
     baseUrl,
     auth: { apiKey: envApiKeyAuth("Pi API key", apiKeyEnvNames) },
-    models: [customModel],
+    models: customModels,
     api: openAICompletionsApi(),
   }));
   return models;

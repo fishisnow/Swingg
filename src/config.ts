@@ -14,6 +14,7 @@ export interface AppConfig {
   provider: string;
   tavilyApiKeys?: string[];
   model: string;
+  models: string[];
   thinkingLevel: ThinkingLevel;
   apiBaseUrl: string | undefined;
   timezone: string;
@@ -36,6 +37,7 @@ export function loadConfig(env?: NodeJS.ProcessEnv): AppConfig {
   }
   const provider = source.PI_PROVIDER?.trim() || "cursor";
   const model = source.PI_MODEL?.trim() || (provider === "cursor" ? "auto" : "deepseek-chat");
+  const models = parseModelList(source.PI_MODELS, model);
   const thinkingLevel = parseThinkingLevel(source.PI_THINKING_LEVEL);
   const modelCostInputPerMillion = optionalNonNegativeNumber(
     source.MODEL_COST_INPUT_PER_MILLION,
@@ -52,6 +54,7 @@ export function loadConfig(env?: NodeJS.ProcessEnv): AppConfig {
     provider,
     tavilyApiKeys: parseTavilyKeys([source.TAVILY_API_KEYS, source.TAVILY_API_KEY].filter(Boolean).join("\n")),
     model,
+    models,
     thinkingLevel,
     apiBaseUrl: optional(source.PI_BASE_URL),
     ...(source.PI_MODEL_IMAGES === "true" ? { modelImages: true } : {}),
@@ -64,6 +67,27 @@ export function loadConfig(env?: NodeJS.ProcessEnv): AppConfig {
     modelCostOutputPerMillion,
     modelCostCurrency: (source.MODEL_COST_CURRENCY?.trim() || "USD").toUpperCase(),
   };
+}
+
+function parseModelList(value: string | undefined, activeModel: string): string[] {
+  const raw = value?.trim();
+  let candidates: string[] = [];
+  if (raw) {
+    if (raw.startsWith("[")) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new Error("PI_MODELS must be a JSON array or a comma-separated list of model ids.");
+      }
+      if (!Array.isArray(parsed)) throw new Error("PI_MODELS must be a JSON array or a comma-separated list of model ids.");
+      candidates = parsed.filter((item): item is string => typeof item === "string");
+    } else {
+      candidates = raw.split(/[\n,;]+/);
+    }
+  }
+  const models = [...new Set([...candidates, activeModel].map((item) => item.trim()).filter(Boolean))];
+  return models.length ? models : [activeModel];
 }
 
 export function loadLocalEnv(): void {

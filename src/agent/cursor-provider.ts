@@ -207,10 +207,24 @@ export function getCursorRuntime(): CursorRuntime {
   return (sharedRuntime ??= new CursorRuntime());
 }
 
-export async function cursorProvider(modelId: string, runtime = getCursorRuntime()): Promise<Provider> {
+export async function cursorProvider(
+  modelIds: string | string[],
+  activeModelId?: string,
+  runtime = getCursorRuntime(),
+): Promise<Provider> {
+  const requested = [...new Set((Array.isArray(modelIds) ? modelIds : [modelIds]).map((id) => id.trim()).filter(Boolean))];
+  if (!requested.length) requested.push("auto");
   const catalog = (await runtime.command("catalog")) as Model<Api>[];
-  const model = catalog.find((item) => item.id === modelId);
-  if (!model) throw new Error(`Cursor 模型不可用：${modelId}。请刷新可用模型。`);
+  const resolved = requested
+    .map((id) => catalog.find((item) => item.id === id))
+    .filter((item): item is Model<Api> => Boolean(item));
+  const active = activeModelId?.trim();
+  if (active && !resolved.some((item) => item.id === active)) {
+    throw new Error(`Cursor 模型不可用：${active}。请刷新可用模型。`);
+  }
+  if (!resolved.length) {
+    throw new Error(`Cursor 模型不可用：${requested.join("、")}。请刷新可用模型。`);
+  }
   return {
     id: "cursor",
     name: "Cursor 订阅（Pi Native Provider）",
@@ -220,7 +234,7 @@ export async function cursorProvider(modelId: string, runtime = getCursorRuntime
         resolve: async () => ({ auth: {}, source: "Swingg Cursor OAuth" }),
       },
     },
-    getModels: () => [model],
+    getModels: () => resolved,
     stream: (selected, context, options?: StreamOptions) => runtime.stream(selected, context, options),
     streamSimple: (selected, context, options) => runtime.stream(selected, context, options),
   };
