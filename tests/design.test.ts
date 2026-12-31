@@ -7,7 +7,7 @@ const tokenBlock = (file: string) =>
 const variables = (file: string) =>
   Object.fromEntries([...tokenBlock(file).matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, key, value]) => [key, value]));
 
-it("serves SwiftPost tokens and keeps the theme and desktop components aligned", () => {
+it("serves Swingg tokens and keeps the theme and desktop components aligned", () => {
   const source = variables("design/variables.css");
   expect(read("web/variables.css")).toBe(read("design/variables.css"));
   expect(read("web/index.html")).toMatch(/href="\/variables.css"[\s\S]+href="\/styles.css"/);

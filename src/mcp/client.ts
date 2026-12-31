@@ -28,7 +28,7 @@ export function buildMcpUrl(server: Pick<McpServerRecord, "endpoint" | "bearerTo
 }
 
 export function createMcpClient(server: McpServerRecord, inheritEnvironment = true): McpSession {
-  const client = new Client({ name: "swiftpost", version: "0.1.0" }, { capabilities: {} });
+  const client = new Client({ name: "swingg", version: "0.1.0" }, { capabilities: {} });
 
   if (server.transport === "stdio") {
     if (!server.command) {

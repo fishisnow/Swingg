@@ -1,6 +1,6 @@
 import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import type { StoredChat, SwiftPostDatabase } from "../storage/database.js";
+import type { StoredChat, SwinggDatabase } from "../storage/database.js";
 import { restoreChatCompaction } from "./compaction.js";
 
 export class ChatSessionError extends Error {
@@ -20,7 +20,7 @@ export class PersistentChatSessions {
   private readonly loaded = new Map<string, LoadedSession>();
 
   constructor(
-    private readonly database: SwiftPostDatabase,
+    private readonly database: SwinggDatabase,
     private readonly createAgentForPersona: (personaId: string, chat: StoredChat) => Promise<Agent>,
   ) {}
 

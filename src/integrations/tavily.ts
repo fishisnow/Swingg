@@ -2,12 +2,12 @@ import { createHash } from "node:crypto";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "@sinclair/typebox";
 import type { AppConfig } from "../config.js";
-import type { SwiftPostDatabase } from "../storage/database.js";
+import type { SwinggDatabase } from "../storage/database.js";
 
 const endpoint = "https://api.tavily.com/search";
 const settingsKey = "tavily.keys";
 const quotaKey = "tavily.quota";
-const poolByDatabase = new WeakMap<SwiftPostDatabase, TavilySearch>();
+const poolByDatabase = new WeakMap<SwinggDatabase, TavilySearch>();
 
 export function parseTavilyKeys(text: string): string[] {
   return [...new Set(text.split(/[\n,;]+/).map(key => key.trim()).filter(Boolean))];
@@ -15,7 +15,7 @@ export function parseTavilyKeys(text: string): string[] {
 
 const fingerprint = (key: string) => createHash("sha256").update(key).digest("hex");
 
-export function tavilySearch(database: SwiftPostDatabase, config: AppConfig): TavilySearch {
+export function tavilySearch(database: SwinggDatabase, config: AppConfig): TavilySearch {
   let pool = poolByDatabase.get(database);
   if (!pool) {
     pool = new TavilySearch(database, config.timezone);
@@ -31,7 +31,7 @@ class TavilySearch {
   private cooldown = new Map<string, number>();
   private invalid = new Set<string>();
 
-  constructor(private readonly database: SwiftPostDatabase, private readonly timezone: string) {}
+  constructor(private readonly database: SwinggDatabase, private readonly timezone: string) {}
 
   setEnvironmentKeys(keys: string[]) {
     this.environmentKeys = keys;
@@ -135,7 +135,7 @@ class TavilySearch {
   }
 }
 
-export function createTavilyTool(database: SwiftPostDatabase, config: AppConfig): AgentTool {
+export function createTavilyTool(database: SwinggDatabase, config: AppConfig): AgentTool {
   const search = tavilySearch(database, config);
   return {
     name: "tavily_search",

@@ -147,7 +147,7 @@ export function settingsScreen(state) {
             .filter(Boolean)
             .join(" · ")
         : "尚未配置 · 为创作 Agent 提供公开网页搜索";
-    const phoenixDetail = `${phoenix?.enabled ? "已启用" : "未启用"} · 项目 ${phoenix?.project || "swiftpost"}`;
+    const phoenixDetail = `${phoenix?.enabled ? "已启用" : "未启用"} · 项目 ${phoenix?.project || "swingg"}`;
     html = `<div class="rows">${row("X 发布", "通过 Grok Bot 或 Cursor CLI 交接稿件。", button("nav", "管理", "next", "", "accounts"), "x")}
       ${row("Tavily 联网搜索", tavilyDetail, button("tavily", "管理", "next"), "search")}
       ${row("网页抓取", "内置 web_fetch，读取 HTTP(S) 网页原文并转为 Markdown，无需密钥。", "", "desk")}
@@ -304,7 +304,7 @@ export function connectionActions({ state, navigate, refresh, render }) {
         <label class="switch"><input type="checkbox" name="enabled" id="phoenix-enabled" ${settings?.enabled ? "checked" : ""}>启用 Agent 运行追踪</label>
         <label>Phoenix 地址<input id="phoenix-url" name="url" value="${esc(settings?.url || "http://localhost:6006")}" placeholder="http://localhost:6006"></label>
         <label>Collector 端点<input id="phoenix-endpoint" name="endpoint" value="${esc(settings?.endpoint || "")}" placeholder="默认使用 Phoenix 地址，自动补全 /v1/traces"></label>
-        <label>项目名称<input id="phoenix-project" name="project" value="${esc(settings?.project || "swiftpost")}" placeholder="swiftpost"></label>
+        <label>项目名称<input id="phoenix-project" name="project" value="${esc(settings?.project || "swingg")}" placeholder="swingg"></label>
         <label>API Key<input id="phoenix-api-key" name="apiKey" type="password" value="" placeholder="${settings?.hasApiKey ? "已保存，留空保留当前 Key" : "可选"}"></label>
         ${settings?.hasApiKey ? `<label class="switch"><input type="checkbox" name="clearApiKey" id="phoenix-clear-key">清除已保存的 API Key</label>` : ""}
         <label class="switch"><input type="checkbox" name="captureContent" id="phoenix-capture" ${settings?.captureContent ? "checked" : ""}>采集对话内容（默认仅记录阶段、用量和工具名）</label>

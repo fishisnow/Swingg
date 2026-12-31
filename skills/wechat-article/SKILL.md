@@ -17,7 +17,7 @@ description: 微信公众号深度文章写作、行内排版语法、15 套防�
 
 ## 2. 排版增强语法（供 `render_wechat_html` 转换为内联 CSS）
 
-公众号编辑器不支持 `<style>` 与外部 CSS，SwiftPost 内置 `render_wechat_html` 会将 Markdown 转为防丢样式的内联 HTML，并支持以下行内高亮标记（每 500 字建议混用 3–5 处，避免整篇只有单一黑粗体）：
+公众号编辑器不支持 `<style>` 与外部 CSS，Swingg 内置 `render_wechat_html` 会将 Markdown 转为防丢样式的内联 HTML，并支持以下行内高亮标记（每 500 字建议混用 3–5 处，避免整篇只有单一黑粗体）：
 
 - `**核心结论**`：主题主强调（深色 + 荧光下划线）
 - `==高亮重点==`：黄色荧光高亮

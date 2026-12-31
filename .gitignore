@@ -61,7 +61,7 @@ htmlcov/
 pip-wheel-metadata/
 pip-log.txt
 
-# SwiftPost workspace data, including browser sessions and account profiles
+# Swingg workspace data, including browser sessions and account profiles
 /data/
 /accounts/
 /outputs/

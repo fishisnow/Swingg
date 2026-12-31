@@ -2,11 +2,11 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cursorSession, cursorStatus, cursorXTools } from "./cursor-x.js";
 import { accountName, postTexts } from "./x-tools.js";
-import type { DraftRecord, PersonaRecord, SwiftPostDatabase } from "../storage/database.js";
+import type { DraftRecord, PersonaRecord, SwinggDatabase } from "../storage/database.js";
 
 const execute = promisify(execFile);
 
-export async function xStatus(database: SwiftPostDatabase, persona: PersonaRecord) {
+export async function xStatus(database: SwinggDatabase, persona: PersonaRecord) {
   const cli = await cursorStatus();
   return { cli, cliX: await cursorXTools(cli), handle: database.getPlatformBinding(persona.id, "x")?.handle || "" };
 }
@@ -29,7 +29,7 @@ export async function openGrokBot(prompt: string) {
 }
 
 export async function publishXDraft(
-  database: SwiftPostDatabase, persona: PersonaRecord, draft: DraftRecord, route: string, expectedHandle: string,
+  database: SwinggDatabase, persona: PersonaRecord, draft: DraftRecord, route: string, expectedHandle: string,
 ) {
   if (route !== "cursor_cli") throw new Error("自动发布仅支持已连接 X 发帖工具的 Cursor CLI。");
   const handle = accountName(database.getPlatformBinding(persona.id, "x")?.handle);

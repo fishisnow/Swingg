@@ -4,7 +4,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import { ChatSessionError } from "../chat/persistent-sessions.js";
 import type { AppConfig } from "../config.js";
 import { renderXhsCards } from "../platforms/xhs-adapter.js";
-import type { DraftContentType, DraftRecord, PlatformId, QualityReport, StoredChat, SwiftPostDatabase } from "../storage/database.js";
+import type { DraftContentType, DraftRecord, PlatformId, QualityReport, StoredChat, SwinggDatabase } from "../storage/database.js";
 import { readSkillContent } from "../tools/social-tools.js";
 import type { Newsroom, Pitch, Story } from "./newsroom.js";
 import { runQualityGate } from "./quality-gate.js";
@@ -58,7 +58,7 @@ export function isEditableDraft(draft: DraftRecord | undefined, personaId: strin
     && draft.status !== "publishing" && draft.status !== "published";
 }
 
-export function beginCreationTurn(database: SwiftPostDatabase, chat: StoredChat, agent: Agent) {
+export function beginCreationTurn(database: SwinggDatabase, chat: StoredChat, agent: Agent) {
   const creation = chat.creation;
   if (!creation) return;
   const drafts: CreationTurn["drafts"] = {};
@@ -238,7 +238,7 @@ p { margin: 0; border-top: 4px solid currentColor; padding-top: 48px; font-size:
 </style><body>${cards.map(card => `<article class="card"><h1>${escapeHtml(card.title)}</h1><p>${escapeHtml(card.text)}</p></article>`).join("")}</body></html>`;
 }
 
-export function saveCreation(database: SwiftPostDatabase, newsroom: Newsroom, chat: StoredChat, previewId: unknown) {
+export function saveCreation(database: SwinggDatabase, newsroom: Newsroom, chat: StoredChat, previewId: unknown) {
   const creation = chat.creation;
   if (!creation?.previewId || previewId !== creation.previewId) {
     throw new ChatSessionError("候选稿已变化，请重新打开预览。", 409);

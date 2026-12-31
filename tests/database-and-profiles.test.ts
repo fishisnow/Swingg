@@ -8,7 +8,7 @@ import {
   readPersonaProfile,
   writePersonaDimension,
 } from "../src/social/profiles.js";
-import { SwiftPostDatabase } from "../src/storage/database.js";
+import { SwinggDatabase } from "../src/storage/database.js";
 
 const tempDirs: string[] = [];
 
@@ -23,7 +23,7 @@ describe("database and multi-persona profiles", () => {
   it("creates multiple personas with isolated bindings and 6D profiles", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "swiftpost-test-"));
     tempDirs.push(dir);
-    const db = new SwiftPostDatabase(path.join(dir, "swiftpost.db"));
+    const db = new SwinggDatabase(path.join(dir, "swiftpost.db"));
     try {
       const mcpServers = db.listMcpServers();
       expect(mcpServers).toHaveLength(0);

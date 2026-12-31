@@ -11,7 +11,7 @@ const assets = {
 };
 const platform = process.platform + "-" + (process.arch === "x64" ? "amd64" : process.arch);
 const digest = assets[platform];
-if (!digest) throw new Error("此架构没有对应的 SwiftPost 小红书组件。可编译上游项目，并设置 SWIFTPOST_XHS_MCP_BIN。");
+if (!digest) throw new Error("此架构没有对应的 Swingg 小红书组件。可编译上游项目，并设置 SWIFTPOST_XHS_MCP_BIN。");
 
 const binDirectory = path.join(runtimeDirectory, "bin");
 const target = path.join(binDirectory, "xiaohongshu-mcp");

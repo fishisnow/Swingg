@@ -1,5 +1,5 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { McpServerRecord, McpToolRecord, SwiftPostDatabase } from "../storage/database.js";
+import type { McpServerRecord, McpToolRecord, SwinggDatabase } from "../storage/database.js";
 import { withMcpSession } from "./client.js";
 
 const RESERVED_TOOL_NAMES = new Set([
@@ -64,7 +64,7 @@ export function createMcpAgentTools(servers: readonly McpServerRecord[]): AgentT
   return tools;
 }
 
-export async function refreshMcpServerTools(database: SwiftPostDatabase, id: string): Promise<McpServerRecord> {
+export async function refreshMcpServerTools(database: SwinggDatabase, id: string): Promise<McpServerRecord> {
   const server = database.getMcpServer(id);
   if (!server) throw new Error("MCP 服务器不存在。");
   try {

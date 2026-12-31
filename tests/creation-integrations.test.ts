@@ -14,7 +14,7 @@ import {
   type CreationSession,
 } from "../src/social/creation.js";
 import type { Newsroom, Story } from "../src/social/newsroom.js";
-import { SwiftPostDatabase } from "../src/storage/database.js";
+import { SwinggDatabase } from "../src/storage/database.js";
 
 const story: Story = {
   title: "Open source tooling release",
@@ -44,7 +44,7 @@ describe("creation Agent session", () => {
   });
 
   it("blocks proposals on the first confirmation turn and saves only after preview confirmation", async () => {
-    const db = new SwiftPostDatabase(":memory:");
+    const db = new SwinggDatabase(":memory:");
     const persona = db.createPersona({ name: "Test", slug: "test" });
     const creation: CreationSession = {
       platforms: ["x"],
@@ -112,7 +112,7 @@ describe("creation Agent session", () => {
   });
 
   it("allows proposing a revision on the first turn for an existing draft", async () => {
-    const db = new SwiftPostDatabase(":memory:");
+    const db = new SwinggDatabase(":memory:");
     try {
       const persona = db.createPersona({ name: "Test", slug: "test" });
       const draft = db.createDraft({
@@ -161,7 +161,7 @@ describe("creation Agent session", () => {
 describe("Tavily key pool", () => {
   it("parses, deduplicates and validates key lists", () => {
     expect(parseTavilyKeys("tvly-a, tvly-b\ntvly-a;tvly-c")).toEqual(["tvly-a", "tvly-b", "tvly-c"]);
-    const db = new SwiftPostDatabase(":memory:");
+    const db = new SwinggDatabase(":memory:");
     try {
       const pool = tavilySearch(db, loadConfig({}));
       expect(() => pool.save("tvly-a\nbad key")).toThrow("最多支持 50 个 Key");
@@ -174,7 +174,7 @@ describe("Tavily key pool", () => {
   });
 
   it("fails over invalid, rate-limited and quota-exhausted keys internally", async () => {
-    const db = new SwiftPostDatabase(":memory:");
+    const db = new SwinggDatabase(":memory:");
     try {
       const pool = tavilySearch(db, loadConfig({}));
       pool.save("tvly-aaaaaaaaaaaa\ntvly-bbbbbbbbbbbb");
@@ -193,7 +193,7 @@ describe("Tavily key pool", () => {
       expect(pool.status().keys[1]?.status).toBe("可尝试");
       expect(calls).toEqual(["Bearer tvly-aaaaaaaaaaaa", "Bearer tvly-bbbbbbbbbbbb"]);
 
-      const limitedDb = new SwiftPostDatabase(":memory:");
+      const limitedDb = new SwinggDatabase(":memory:");
       try {
         const limited = tavilySearch(limitedDb, loadConfig({}));
         limited.save("tvly-cccccccccccc");
@@ -210,7 +210,7 @@ describe("Tavily key pool", () => {
         limitedDb.close();
       }
 
-      const quotaDb = new SwiftPostDatabase(":memory:");
+      const quotaDb = new SwinggDatabase(":memory:");
       try {
         const quota = tavilySearch(quotaDb, loadConfig({}));
         quota.save("tvly-dddddddddddd");
@@ -236,7 +236,7 @@ describe("Tavily key pool", () => {
 
 describe("Phoenix tracing settings", () => {
   it("normalizes endpoints, masks the API key and probes the collector", async () => {
-    const db = new SwiftPostDatabase(":memory:");
+    const db = new SwinggDatabase(":memory:");
     try {
       configurePhoenix(db, {
         enabled: true,
@@ -282,7 +282,7 @@ describe("Phoenix tracing settings", () => {
 
 describe("Persistent chat sessions", () => {
   it("exposes live messages while a turn is running", async () => {
-    const db = new SwiftPostDatabase(":memory:");
+    const db = new SwinggDatabase(":memory:");
     try {
       const persona = db.createPersona({ name: "Test", slug: "test" });
       const chat = db.createChat(persona.id, "test");

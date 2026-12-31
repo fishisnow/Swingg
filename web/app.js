@@ -279,7 +279,7 @@ function toolbarTitle() {
     accounts: "平台账号",
     profile: "写作偏好",
     settings: "设置",
-  }[state.view] || "SwiftPost";
+  }[state.view] || "Swingg";
 }
 
 function renderReview() {

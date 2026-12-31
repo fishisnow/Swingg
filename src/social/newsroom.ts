@@ -8,7 +8,7 @@ import { traceAgentRun } from "../integrations/phoenix.js";
 import { resourceRoot } from "../project-paths.js";
 import type {
   PersonaRecord,
-  SwiftPostDatabase,
+  SwinggDatabase,
 } from "../storage/database.js";
 import { readSkillContent } from "../tools/social-tools.js";
 import { supportsFeedTranslation, translateFeed, type FeedTranslation } from "./feed-translation.js";
@@ -224,7 +224,7 @@ export async function ask(
   task: string,
   input: unknown,
   skills: string[],
-  database?: SwiftPostDatabase,
+  database?: SwinggDatabase,
 ) {
   const rules = await Promise.all(
     skills.map(async (name) =>
@@ -246,7 +246,7 @@ export async function ask(
   const timer = setTimeout(() => agent.abort(), 180000);
   try {
     const message = JSON.stringify(input);
-    return await traceAgentRun(database, agent, "swiftpost.topic_selection", message, async () => {
+    return await traceAgentRun(database, agent, "swingg.topic_selection", message, async () => {
     await agent.prompt(message);
     const last = agent.state.messages.at(-1);
     if (last?.role !== "assistant" || last.stopReason === "aborted")
@@ -280,7 +280,7 @@ export class Newsroom {
   private translating = new Set<string>();
   private translationPending = new Map<string, boolean>();
   constructor(
-    private db: SwiftPostDatabase,
+    private db: SwinggDatabase,
     private config: () => AppConfig,
     private model = ask,
     private feed = fetchFeed,
@@ -703,7 +703,7 @@ export class Newsroom {
     if (!pending.length) return;
     this.translating.add(id);
     void this.completeTranslations(id, pending, wanted).catch((error: unknown) => {
-      console.error("SwiftPost 无法保存订阅译文", error);
+      console.error("Swingg 无法保存订阅译文", error);
     }).finally(() => {
       this.translating.delete(id);
       const retry = this.translationPending.get(id);

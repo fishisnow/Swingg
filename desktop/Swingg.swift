@@ -4,10 +4,10 @@ import WebKit
 import UniformTypeIdentifiers
 
 @main
-struct SwiftPostApplication {
+struct SwinggApplication {
     static func main() {
         let application = NSApplication.shared
-        let delegate = SwiftPostDelegate()
+        let delegate = SwinggDelegate()
         application.delegate = delegate
         application.setActivationPolicy(.regular)
         application.run()
@@ -16,7 +16,7 @@ struct SwiftPostApplication {
 }
 
 @MainActor
-final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class SwinggDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var status: NSTextField!
     private var webView: WKWebView!
@@ -28,15 +28,15 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var lastTraceOpenedAt = Date.distantPast
 
     private let install = Bundle.main.infoDictionary ?? [:]
-    private var workspace: String { install["SwiftPostWorkspace"] as? String ?? "" }
-    private var node: String { install["SwiftPostNode"] as? String ?? "" }
-    private var port: Int { install["SwiftPostPort"] as? Int ?? 4320 }
+    private var workspace: String { install["SwinggWorkspace"] as? String ?? "" }
+    private var node: String { install["SwinggNode"] as? String ?? "" }
+    private var port: Int { install["SwinggPort"] as? Int ?? 4320 }
     private var origin: URL { URL(string: "http://127.0.0.1:\(port)")! }
     private var logURL: URL { URL(fileURLWithPath: workspace).appendingPathComponent("data/runtime/desktop.log") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        if let icon = Bundle.main.url(forResource: "SwiftPost", withExtension: "icns"),
+        if let icon = Bundle.main.url(forResource: "Swingg", withExtension: "icns"),
            let image = NSImage(contentsOf: icon) {
             NSApp.applicationIconImage = image
         }
@@ -49,12 +49,12 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         let bar = NSMenu()
         let appItem = NSMenuItem()
         let app = NSMenu()
-        app.addItem(withTitle: "关于 SwiftPost", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "关于 Swingg", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(withTitle: "重新载入工作台", action: #selector(reload), keyEquivalent: "r").target = self
         app.addItem(withTitle: "显示运行日志", action: #selector(revealLog), keyEquivalent: "").target = self
-        app.addItem(withTitle: "SwiftPost Trace", action: #selector(openTraces), keyEquivalent: "t").target = self
+        app.addItem(withTitle: "Swingg Trace", action: #selector(openTraces), keyEquivalent: "t").target = self
         app.addItem(.separator())
-        app.addItem(withTitle: "退出 SwiftPost", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "退出 Swingg", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
         bar.addItem(appItem)
 
@@ -93,12 +93,12 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "SwiftPost"
+        window.title = "Swingg"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.minSize = NSSize(width: 940, height: 580)
         window.delegate = self
-        window.setFrameAutosaveName("SwiftPostWorkbench")
+        window.setFrameAutosaveName("SwinggWorkbench")
         window.center()
 
         let content = NSView()
@@ -143,7 +143,7 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
               let health = try? JSONDecoder().decode(Health.self, from: data) else { return false }
         let workspaceHash = SHA256.hash(data: Data(workspace.utf8)).prefix(8)
             .map { String(format: "%02x", $0) }.joined()
-        return health.service == "swiftpost-web" && health.workspaceId == workspaceHash
+        return health.service == "swingg-web" && health.workspaceId == workspaceHash
     }
 
     private func start() {
@@ -166,12 +166,12 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                     if server?.isRunning != true { break }
                 }
                 if !Task.isCancelled {
-                    showStatus("SwiftPost 无法启动。请在 SwiftPost 菜单查看运行日志，或按 ⌘R 重试。")
+                    showStatus("Swingg 无法启动。请在 Swingg 菜单查看运行日志，或按 ⌘R 重试。")
                 }
             } catch is CancellationError {
                 return
             } catch {
-                showStatus("SwiftPost 无法启动。\n\(error.localizedDescription)")
+                showStatus("Swingg 无法启动。\n\(error.localizedDescription)")
             }
         }
     }
@@ -198,7 +198,7 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         environment["SWIFTPOST_WORKSPACE"] = workspace
         environment["SWIFTPOST_RESOURCE_ROOT"] = workspace
         environment["SWIFTPOST_WEB_PORT"] = String(port)
-        if let translator = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("SwiftPostTranslate"),
+        if let translator = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("SwinggTranslate"),
            files.isExecutableFile(atPath: translator.path) {
             environment["SWIFTPOST_FEED_TRANSLATOR"] = translator.path
         }
@@ -255,7 +255,7 @@ final class SwiftPostDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         let trace = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 860),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
-        trace.title = "SwiftPost · Trace"
+        trace.title = "Swingg · Trace"
         trace.contentView = view
         trace.isReleasedWhenClosed = false
         trace.center()

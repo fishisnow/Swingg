@@ -6,13 +6,13 @@ import { createWebFetchTool } from "../integrations/web-fetch.js";
 import { creationTools, loadCreationRules, type CreationSession } from "../social/creation.js";
 import { createMcpAgentTools } from "../mcp/agent-tools.js";
 import { formatPersonaProfilePrompt, readPersonaProfile } from "../social/profiles.js";
-import type { PersonaRecord, SwiftPostDatabase } from "../storage/database.js";
+import type { PersonaRecord, SwinggDatabase } from "../storage/database.js";
 import { createSocialTools, listAvailableSkills } from "../tools/social-tools.js";
 import { enableChatCompaction } from "./compaction.js";
 
-export async function createSwiftPostChatAgent(
+export async function createSwinggChatAgent(
   config: AppConfig,
-  database: SwiftPostDatabase,
+  database: SwinggDatabase,
   persona: PersonaRecord,
   creation?: CreationSession,
 ): Promise<Agent> {

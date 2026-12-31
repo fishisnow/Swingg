@@ -463,7 +463,7 @@ export function createWebFetchTool(
     timeoutMs: options.timeoutMs ?? 30_000,
     maxRedirects: options.maxRedirects ?? 5,
     maxOutputChars: options.maxOutputChars ?? 200_000,
-    userAgent: options.userAgent ?? "SwiftPost/0.1.0",
+    userAgent: options.userAgent ?? "Swingg/0.1.0",
   };
   const dispatcher = config.proxyUrl ? new ProxyAgent(config.proxyUrl) : undefined;
   return {

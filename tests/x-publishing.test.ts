@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { configuredXServers, CursorPostTracker } from "../src/platforms/cursor-x.js";
 import { identity, postTool, submitPosts } from "../src/platforms/x-tools.js";
-import { SwiftPostDatabase } from "../src/storage/database.js";
+import { SwinggDatabase } from "../src/storage/database.js";
 import { approveAndPublishDraft } from "../src/platforms/publisher.js";
 import { loadConfig } from "../src/config.js";
 import type { McpSession } from "../src/mcp/client.js";
@@ -67,7 +67,7 @@ describe("X publication", () => {
     expect(tracker.permit({ ...post, toolCallId: "2", rawInput: { text: "B", reply_to: "555" } })).toBe(true);
   });
   it("rejects stale confirmation, old browser bindings, and duplicate submissions", async () => {
-    const db = new SwiftPostDatabase(":memory:");
+    const db = new SwinggDatabase(":memory:");
     try {
       const p = db.createPersona({ name: "Example", slug: "example" });
       db.upsertPlatformBinding({ personaId: p.id, platform: "x", mode: "browser_session", handle: "alice" });

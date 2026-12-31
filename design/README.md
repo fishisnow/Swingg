@@ -1,14 +1,14 @@
-# SwiftPost · Mac 社媒工作台
+# Swingg · Mac 社媒工作台
 
-工作台用同一份账号组组织选题、稿件、平台连接和写作偏好。主界面按 [DESIGN.md](DESIGN.md) 的石墨灰度系统实现，直接加载 [variables.css](variables.css)。[tokens.json](tokens.json) 和 [theme.css](theme.css) 可用于核对设计值。应用使用原创[飞燕图标](SwiftPost.png)；界面里只用同一套线标。
+工作台用同一份账号组组织选题、稿件、平台连接和写作偏好。主界面按 [DESIGN.md](DESIGN.md) 的石墨灰度系统实现，直接加载 [variables.css](variables.css)。[tokens.json](tokens.json) 和 [theme.css](theme.css) 可用于核对设计值。应用使用原创[飞燕图标](Swingg.png)；界面里只用同一套线标。
 
 ## 平台浏览
 
-在「平台账号」点击「打开网页」。SwiftPost 用独立的 WebKit 窗口打开平台网站。每个账号组和平台分别保存本地网站登录，首次使用在该窗口登录。工作台、网页登录和自动发布授权各自独立。
+在「平台账号」点击「打开网页」。Swingg 用独立的 WebKit 窗口打开平台网站。每个账号组和平台分别保存本地网站登录，首次使用在该窗口登录。工作台、网页登录和自动发布授权各自独立。
 
 ## X 发布
 
-在稿件库确认目标账号和正文后，可把指令预填到桌面 Grok Bot，在 Bot 内确认发送。已配置发帖工具的 Cursor CLI 可提交并返回帖子回执。SwiftPost 直接使用宿主已有的连接。
+在稿件库确认目标账号和正文后，可把指令预填到桌面 Grok Bot，在 Bot 内确认发送。已配置发帖工具的 Cursor CLI 可提交并返回帖子回执。Swingg 直接使用宿主已有的连接。
 
 ## 公众号
 

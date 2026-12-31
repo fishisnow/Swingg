@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 export const workspace = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 export const releaseDirectory = path.join(workspace, "release", "macos.noindex");
-export const builtApp = path.join(releaseDirectory, "SwiftPost.app");
+export const builtApp = path.join(releaseDirectory, "Swingg.app");
 
 export function run(command, args) {
   const result = spawnSync(command, args, { cwd: workspace, stdio: "inherit" });
@@ -17,8 +17,8 @@ export function run(command, args) {
 export async function replaceApp(destination, stage) {
   const directory = path.dirname(destination);
   await mkdir(directory, { recursive: true });
-  const staging = await mkdtemp(path.join(directory, ".swiftpost-"));
-  const next = path.join(staging, "SwiftPost.app");
+  const staging = await mkdtemp(path.join(directory, ".swingg-"));
+  const next = path.join(staging, "Swingg.app");
   const previous = path.join(staging, "previous.app");
   let keepBackup = false;
   try {

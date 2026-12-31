@@ -572,7 +572,7 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
       notify("已复制正文");
     },
     remove: (id) =>
-      modal("删除本地稿件？", "<p>此操作仅移除 SwiftPost 中的稿件，不会撤回平台上的内容或正在处理的发布。</p>", "删除", async () => {
+      modal("删除本地稿件？", "<p>此操作仅移除 Swingg 中的稿件，不会撤回平台上的内容或正在处理的发布。</p>", "删除", async () => {
         await api("drafts/" + id, "DELETE");
         if (state.draft?.id === id) {
           state.draft = null;

@@ -11,7 +11,7 @@ import type { CursorCommand } from "./agent/cursor-protocol.js";
 import { resolveModelCapabilities } from "./agent/create-social-agent.js";
 import { promptChat } from "./chat/compaction.js";
 import { ChatSessionError, PersistentChatSessions, userMessageImages, visibleChatMessages } from "./chat/persistent-sessions.js";
-import { createSwiftPostChatAgent } from "./chat/swiftpost-chat-agent.js";
+import { createSwinggChatAgent } from "./chat/swingg-chat-agent.js";
 import { isThinkingLevel, loadConfig, thinkingLevels, type AppConfig } from "./config.js";
 import { configurePhoenix, probePhoenix, publicPhoenixSettings, traceAgentRun } from "./integrations/phoenix.js";
 import { tavilySearch } from "./integrations/tavily.js";
@@ -47,7 +47,7 @@ import {
 } from "./social/profiles.js";
 import { runQualityGate } from "./social/quality-gate.js";
 import {
-  SwiftPostDatabase,
+  SwinggDatabase,
   type DraftContentType,
   type McpServerRecord,
   type McpTransportType,
@@ -71,25 +71,25 @@ const MIME_TYPES: Record<string, string> = {
 
 const WORKSPACE_ID = createHash("sha256").update(path.resolve(projectRoot)).digest("hex").slice(0, 16);
 
-export interface SwiftPostServerContext {
+export interface SwinggServerContext {
   config: AppConfig;
-  database: SwiftPostDatabase;
+  database: SwinggDatabase;
   newsroom: Newsroom;
   sessions: PersistentChatSessions;
   reloadConfig: () => AppConfig;
 }
 
-export async function createSwiftPostApp(options: { dbPath?: string; config?: AppConfig } = {}) {
+export async function createSwinggApp(options: { dbPath?: string; config?: AppConfig } = {}) {
   let config = options.config ?? loadConfig();
-  const database = new SwiftPostDatabase(options.dbPath);
+  const database = new SwinggDatabase(options.dbPath);
   await ensureStarterPersona(database);
 
   const sessions = new PersistentChatSessions(database, async (personaId, chat) => {
     const persona = database.getPersona(personaId) ?? (await ensureStarterPersona(database));
-    return createSwiftPostChatAgent(config, database, persona, chat.creation ?? undefined);
+    return createSwinggChatAgent(config, database, persona, chat.creation ?? undefined);
   });
 
-  const ctx: SwiftPostServerContext = {
+  const ctx: SwinggServerContext = {
     get config() {
       return config;
     },
@@ -117,18 +117,18 @@ export async function createSwiftPostApp(options: { dbPath?: string; config?: Ap
   return { server, ctx };
 }
 
-async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const method = req.method ?? "GET";
   if (req.headers.origin && req.headers.origin !== `http://127.0.0.1:${req.socket.localPort}`
       && req.headers.origin !== `http://localhost:${req.socket.localPort}` && method !== "GET") {
-    return sendJson(res, 403, { error: "请从本机 SwiftPost 窗口发起操作。" });
+    return sendJson(res, 403, { error: "请从本机 Swingg 窗口发起操作。" });
   }
   const parsedUrl = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
   const pathname = parsedUrl.pathname;
 
   if (pathname === "/api/health" && method === "GET") {
     return sendJson(res, 200, {
-      service: "swiftpost-web",
+      service: "swingg-web",
       version: "0.1.0",
       workspaceId: WORKSPACE_ID,
       provider: ctx.config.provider,
@@ -731,8 +731,8 @@ async function handleRequest(ctx: SwiftPostServerContext, req: IncomingMessage, 
       const timer = setTimeout(() => agent.abort(), 180_000);
       try {
         await traceAgentRun(ctx.database, agent, stored.creation
-          ? stored.creation.story ? "swiftpost.topic_creation" : "swiftpost.draft_revision"
-          : "swiftpost.chat", message, async () => {
+          ? stored.creation.story ? "swingg.topic_creation" : "swingg.draft_revision"
+          : "swingg.chat", message, async () => {
           await promptChat(agent, message, images);
           const last = agent.state.messages.findLast(item => item.role === "assistant") as AssistantMessage | undefined;
           if (!last || last.stopReason === "error" || last.stopReason === "aborted") {
@@ -914,7 +914,7 @@ async function publicSettings(config: AppConfig) {
   };
 }
 
-function integrationStatus(ctx: SwiftPostServerContext) {
+function integrationStatus(ctx: SwinggServerContext) {
   return {
     tavily: tavilySearch(ctx.database, ctx.config).status(),
     phoenix: publicPhoenixSettings(ctx.database),
@@ -1059,11 +1059,11 @@ function parseContentType(value: unknown, platform: PlatformId): DraftContentTyp
 // Direct entrypoint
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isMain) {
-  const { server, ctx } = await createSwiftPostApp();
+  const { server, ctx } = await createSwinggApp();
   server.listen(ctx.config.webPort, "127.0.0.1", () => {
     ctx.newsroom.tick();
     setInterval(() => ctx.newsroom.tick(), 60000).unref();
-    console.log(`SwiftPost 工作台已启动：http://127.0.0.1:${ctx.config.webPort}`);
+    console.log(`Swingg 工作台已启动：http://127.0.0.1:${ctx.config.webPort}`);
     console.log(`模型：${ctx.config.provider}/${ctx.config.model} · 工作区：${projectRoot}`);
   });
   const shutdown = async () => {

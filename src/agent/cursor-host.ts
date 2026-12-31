@@ -8,7 +8,7 @@ import type { CursorHostRequest, CursorHostResponse } from "./cursor-protocol.js
 
 const directory = process.env.PI_CODING_AGENT_DIR;
 if (!directory || process.env.PI_CURSOR_SYSTEM_CREDENTIALS !== "0") {
-  throw new Error("Cursor host requires an isolated SwiftPost credential directory.");
+  throw new Error("Cursor host requires an isolated Swingg credential directory.");
 }
 const authPath = path.join(directory, "auth.json");
 const controllers = new Map<string, AbortController>();
@@ -81,7 +81,7 @@ async function handle(request: CursorHostRequest): Promise<void> {
       send({
         id: request.id,
         type: "result",
-        value: auth ? "Cursor 已登录（SwiftPost 独立授权）" : "尚未登录。请点击“登录 Cursor”完成浏览器授权。",
+        value: auth ? "Cursor 已登录（Swingg 独立授权）" : "尚未登录。请点击“登录 Cursor”完成浏览器授权。",
       });
     } else if (request.command === "login") {
       await models.login("cursor", "oauth", {
@@ -94,17 +94,17 @@ async function handle(request: CursorHostRequest): Promise<void> {
         },
       });
       await chmod(authPath, 0o600);
-      send({ id: request.id, type: "result", value: "Cursor 浏览器授权成功，凭据仅保存在 SwiftPost 独立目录。" });
+      send({ id: request.id, type: "result", value: "Cursor 浏览器授权成功，凭据仅保存在 Swingg 独立目录。" });
     } else if (request.command === "logout") {
       await models.logout("cursor");
-      send({ id: request.id, type: "result", value: "已清除 SwiftPost 的 Cursor 授权。" });
+      send({ id: request.id, type: "result", value: "已清除 Swingg 的 Cursor 授权。" });
     } else if (request.command === "models") {
-      if (!await models.checkAuth("cursor")) throw new Error("请先完成 SwiftPost 的 Cursor 浏览器授权。");
+      if (!await models.checkAuth("cursor")) throw new Error("请先完成 Swingg 的 Cursor 浏览器授权。");
       await models.refresh({ providers: ["cursor"], allowNetwork: true, force: true, signal: controller.signal });
       const list = models.getModels("cursor").map((model) => `${model.id} - ${model.name}`);
       send({ id: request.id, type: "result", value: ["auto - Cursor Auto", ...list].join("\n") });
     } else if (request.command === "stream") {
-      if (!await models.checkAuth("cursor")) throw new Error("Cursor 尚未完成 SwiftPost 独立授权，请先登录 Cursor。");
+      if (!await models.checkAuth("cursor")) throw new Error("Cursor 尚未完成 Swingg 独立授权，请先登录 Cursor。");
       const stream = models.streamSimple(modelFor(models, request.modelId), request.context, {
         ...request.options,
         signal: controller.signal,

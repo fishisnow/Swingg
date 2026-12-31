@@ -1,4 +1,4 @@
-"""Collect public newsroom feeds and normalize them for SwiftPost."""
+"""Collect public newsroom feeds and normalize them for Swingg."""
 import html
 import ipaddress
 import json
@@ -42,7 +42,7 @@ def download(url):
         max_bytes = 8_000_000 if url == SAAS_PODCAST_FEED else 4_000_000
         result = subprocess.run([
             '/usr/bin/curl', '-q', '--noproxy', '*', '--globoff', '-sS', *compression,
-            '--max-time', '8', '--max-filesize', str(max_bytes), '--user-agent', 'Mozilla/5.0 SwiftPost/1.0',
+            '--max-time', '8', '--max-filesize', str(max_bytes), '--user-agent', 'Mozilla/5.0 Swingg/1.0',
             '--resolve', f'{parts.hostname}:{port}:{public}', *headers,
             '-w', '\n%{http_code}\n%{redirect_url}', '--', url,
         ], capture_output=True)

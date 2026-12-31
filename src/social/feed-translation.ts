@@ -24,7 +24,7 @@ async function buildHelper(): Promise<string> {
     return executable;
   } catch {
     await rm(directory, { recursive: true, force: true });
-    throw Error("无法启动 Apple 翻译。请使用新版 SwiftPost 桌面应用，或为开发模式安装支持 macOS 26 的 Swift 工具链。");
+    throw Error("无法启动 Apple 翻译。请使用新版 Swingg 桌面应用，或为开发模式安装支持 macOS 26 的 Swift 工具链。");
   }
 }
 

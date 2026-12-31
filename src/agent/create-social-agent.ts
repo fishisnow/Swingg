@@ -122,7 +122,7 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
     ...(finishTurn ? { finishTurn } : {}),
     beforeToolCall: async ({ toolCall }) => {
       if (!allowed.has(toolCall.name)) {
-        return { block: true, reason: `Tool ${toolCall.name} is not allowed by SwiftPost safety policy.` };
+        return { block: true, reason: `Tool ${toolCall.name} is not allowed by Swingg safety policy.` };
       }
       return undefined;
     },

@@ -4,7 +4,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { createSwiftPostApp } from "../src/web-server.js";
+import { createSwinggApp } from "../src/web-server.js";
 
 const tempDirs: string[] = [];
 
@@ -19,7 +19,7 @@ describe("web server API & human-approval publish guard", () => {
   it("serves overview, creates drafts, and rejects unconfirmed publish calls", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "swiftpost-api-"));
     tempDirs.push(dir);
-    const { server, ctx } = await createSwiftPostApp({ dbPath: path.join(dir, "swiftpost.db") });
+    const { server, ctx } = await createSwinggApp({ dbPath: path.join(dir, "swiftpost.db") });
 
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const { port } = server.address() as AddressInfo;
@@ -27,7 +27,7 @@ describe("web server API & human-approval publish guard", () => {
 
     try {
       const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json());
-      expect(health.service).toBe("swiftpost-web");
+      expect(health.service).toBe("swingg-web");
 
       const homepage = await fetch(`${baseUrl}/site/`);
       expect(homepage.status).toBe(200);
@@ -45,7 +45,7 @@ describe("web server API & human-approval publish guard", () => {
         body: JSON.stringify({
           personaId,
           platform: "x",
-          body: "SwiftPost 本地社媒 Agent Phase 1 测试推文。",
+          body: "Swingg 本地社媒 Agent Phase 1 测试推文。",
         }),
       }).then((r) => r.json());
       expect(created.draft.status).toBe("ready_for_approval");
@@ -67,7 +67,7 @@ describe("web server API & human-approval publish guard", () => {
   it("exposes integration settings and creation chat endpoints", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "swiftpost-api-"));
     tempDirs.push(dir);
-    const { server, ctx } = await createSwiftPostApp({
+    const { server, ctx } = await createSwinggApp({
       dbPath: path.join(dir, "swiftpost.db"),
       config: loadConfig({}),
     });
@@ -85,10 +85,10 @@ describe("web server API & human-approval publish guard", () => {
     try {
       const overview = await fetch(`${baseUrl}/api/overview`).then((r) => r.json());
       expect(overview.integrations.tavily).toMatchObject({ savedCount: 0, environmentCount: 0, keys: [] });
-      expect(overview.integrations.phoenix).toMatchObject({ enabled: false, project: "swiftpost" });
+      expect(overview.integrations.phoenix).toMatchObject({ enabled: false, project: "swingg" });
       expect(overview.integrations.phoenix).not.toHaveProperty("apiKey");
       expect(await fetch(`${baseUrl}/api/settings`).then((r) => r.json()))
-        .toMatchObject({ integrations: { tavily: { savedCount: 0 }, phoenix: { project: "swiftpost" } } });
+        .toMatchObject({ integrations: { tavily: { savedCount: 0 }, phoenix: { project: "swingg" } } });
 
       expect((await request("/api/integrations/tavily", "PUT", { keys: 42 })).status).toBe(400);
       const savedTavily = await request("/api/integrations/tavily", "PUT", {

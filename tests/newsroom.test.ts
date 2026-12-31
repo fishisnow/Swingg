@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { SwiftPostDatabase } from "../src/storage/database.js";
+import { SwinggDatabase } from "../src/storage/database.js";
 import { Newsroom } from "../src/social/newsroom.js";
 import { grokPromptURL } from "../src/platforms/x-adapter.js";
 
@@ -9,7 +9,7 @@ it("opens the local bot without a target id", () => {
   expect([...url.searchParams.entries()]).toEqual([["text", "原文 & #1"]]);
 });
 it("adds international subscriptions once and preserves existing source settings", async () => {
-  const db = new SwiftPostDatabase(":memory:");
+  const db = new SwinggDatabase(":memory:");
   try {
     const persona = db.createPersona({ name: "Test", slug: "test" });
     const desk = new Newsroom(db, () => loadConfig({}), undefined, undefined, async () => ({
@@ -37,7 +37,7 @@ it("adds international subscriptions once and preserves existing source settings
 });
 
 it("enables translation for the five official AI sources once without duplicating Hugging Face", async () => {
-  const db = new SwiftPostDatabase(":memory:");
+  const db = new SwinggDatabase(":memory:");
   try {
     const persona = db.createPersona({ name: "Test", slug: "test" });
     const desk = new Newsroom(db, () => loadConfig({}), undefined, undefined, async () => ({
@@ -70,7 +70,7 @@ it("enables translation for the five official AI sources once without duplicatin
 });
 
 it("translates opted-in feeds in the background and only reuses translations for unchanged text", async () => {
-  const db = new SwiftPostDatabase(":memory:");
+  const db = new SwinggDatabase(":memory:");
   const persona = db.createPersona({ name: "Test", slug: "test" });
   const url = "https://example.com/feed";
   const article = {
@@ -129,7 +129,7 @@ it("translates opted-in feeds in the background and only reuses translations for
 });
 
 it("isolates accounts, ranks and deduplicates feeds, saves only complete batches for review", async () => {
-  const db = new SwiftPostDatabase(":memory:");
+  const db = new SwinggDatabase(":memory:");
   const p = db.createPersona({ name: "Test", slug: "test" });
   const p2 = db.createPersona({ name: "Other", slug: "other" });
   let result: unknown;
@@ -203,7 +203,7 @@ it("isolates accounts, ranks and deduplicates feeds, saves only complete batches
 });
 
 it("keeps topic leads, skipped stories and pitch generation independent", async () => {
-  const db = new SwiftPostDatabase(":memory:");
+  const db = new SwinggDatabase(":memory:");
   const persona = db.createPersona({ name: "Test", slug: "test" });
   const now = Date.now();
   const titles = ["AI startup raises funding", "Email design patterns", "Open source developer tools", "A machine learning course"];
@@ -265,7 +265,7 @@ it("keeps topic leads, skipped stories and pitch generation independent", async 
 });
 
 it("moves legacy keywords and daily selection preferences into an editable topic", async () => {
-  const db = new SwiftPostDatabase(":memory:");
+  const db = new SwinggDatabase(":memory:");
   try {
     const persona = db.createPersona({ name: "Test", slug: "test" });
     const desk = new Newsroom(db, () => loadConfig({}), undefined, undefined,
@@ -285,7 +285,7 @@ it("moves legacy keywords and daily selection preferences into an editable topic
 });
 
 it("uses the subscription label to populate the overseas topic regardless of article language", async () => {
-  const db = new SwiftPostDatabase(":memory:");
+  const db = new SwinggDatabase(":memory:");
   const persona = db.createPersona({ name: "Test", slug: "test" });
   const domestic = "https://www.huxiu.com/rss/0.xml";
   const overseas = "https://sifted.eu/feed/";
@@ -320,7 +320,7 @@ it("uses the subscription label to populate the overseas topic regardless of art
 });
 
 it("refreshes a single source and retains shared stories in each source view", async () => {
-  const db = new SwiftPostDatabase(":memory:");
+  const db = new SwinggDatabase(":memory:");
   const persona = db.createPersona({ name: "Test", slug: "test" });
   const now = Date.now();
   const reads: string[] = [];

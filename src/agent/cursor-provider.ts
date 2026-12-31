@@ -216,8 +216,8 @@ export async function cursorProvider(modelId: string, runtime = getCursorRuntime
     name: "Cursor 订阅（Pi Native Provider）",
     auth: {
       apiKey: {
-        name: "SwiftPost 独立 Cursor OAuth",
-        resolve: async () => ({ auth: {}, source: "SwiftPost Cursor OAuth" }),
+        name: "Swingg 独立 Cursor OAuth",
+        resolve: async () => ({ auth: {}, source: "Swingg Cursor OAuth" }),
       },
     },
     getModels: () => [model],

@@ -3,7 +3,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AppConfig } from "../config.js";
 import { outputsDirectory, projectRoot } from "../project-paths.js";
-import type { DraftRecord, PersonaRecord, SwiftPostDatabase } from "../storage/database.js";
+import type { DraftRecord, PersonaRecord, SwinggDatabase } from "../storage/database.js";
 import { runPythonScript } from "./python-runner.js";
 import { getXhsService, requestXhs, xhsCookiesPath, XhsMcpResponseError } from "./xhs-mcp.js";
 
@@ -30,7 +30,7 @@ export function getXhsLoginStatus(persona: PersonaRecord): LoginProgress {
   return logins.get(persona.id) ?? { state: "idle", message: "尚未开始扫码登录。" };
 }
 
-export function startXhsLogin(config: AppConfig, database: SwiftPostDatabase, persona: PersonaRecord): void {
+export function startXhsLogin(config: AppConfig, database: SwinggDatabase, persona: PersonaRecord): void {
   if (publishing.has(persona.id)) throw new Error("小红书正在提交稿件，完成后可检查连接。");
   if (loginInProgress(logins.get(persona.id))) return;
   const progress: LoginProgress = { state: "starting", message: "正在启动小红书 MCP。首次连接需要下载浏览器，请稍候…" };
@@ -53,7 +53,7 @@ async function cookieRevision(filename: string): Promise<string> {
 
 async function connectXhs(
   config: AppConfig,
-  database: SwiftPostDatabase,
+  database: SwinggDatabase,
   persona: PersonaRecord,
   progress: LoginProgress,
 ): Promise<void> {
@@ -169,7 +169,7 @@ export async function renderXhsCards(
 
 export async function publishXhsDraft(
   config: AppConfig,
-  database: SwiftPostDatabase,
+  database: SwinggDatabase,
   persona: PersonaRecord,
   draft: DraftRecord,
 ): Promise<{ url: string; receipt: Record<string, unknown> }> {

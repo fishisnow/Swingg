@@ -4,7 +4,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources";
 import { BatchSpanProcessor, NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { SwiftPostDatabase } from "../storage/database.js";
+import type { SwinggDatabase } from "../storage/database.js";
 
 const key = "phoenix.connection";
 interface PhoenixSettings {
@@ -24,27 +24,34 @@ function phoenixUrl(value: string) {
   return url.toString().replace(/\/+$/, "").replace(/\/v1\/traces$/, "");
 }
 
-export function phoenixSettings(database: SwiftPostDatabase): PhoenixSettings {
+export function phoenixSettings(database: SwinggDatabase): PhoenixSettings {
   const saved = database.getAppSetting<PhoenixSettings>(key);
-  if (saved) return saved;
+  if (saved) {
+    if (saved.project === "swiftpost" || saved.project === "SwiftPost") {
+      const migrated = { ...saved, project: "swingg" };
+      database.setAppSetting(key, migrated);
+      return migrated;
+    }
+    return saved;
+  }
   const url = phoenixUrl(process.env.PHOENIX_UI_URL?.trim() || "http://localhost:6006");
   const collector = phoenixUrl(process.env.PHOENIX_COLLECTOR_ENDPOINT?.trim() || url);
   return {
     enabled: process.env.TRACING_ENABLED === "true",
     captureContent: process.env.TRACE_CONTENT_ENABLED === "true",
-    project: process.env.PHOENIX_PROJECT_NAME?.trim() || "swiftpost",
+    project: process.env.PHOENIX_PROJECT_NAME?.trim() || "swingg",
     apiKey: process.env.PHOENIX_API_KEY?.trim() || "",
     url,
     endpoint: collector + "/v1/traces",
   };
 }
 
-export function publicPhoenixSettings(database: SwiftPostDatabase) {
+export function publicPhoenixSettings(database: SwinggDatabase) {
   const { apiKey, ...settings } = phoenixSettings(database);
   return { ...settings, hasApiKey: Boolean(apiKey) };
 }
 
-export function configurePhoenix(database: SwiftPostDatabase, values: Record<string, unknown>) {
+export function configurePhoenix(database: SwinggDatabase, values: Record<string, unknown>) {
   const previous = phoenixSettings(database);
   const url = phoenixUrl(String(values.url ?? previous.url).trim());
   const collector = phoenixUrl(String(values.endpoint || url).trim());
@@ -67,7 +74,7 @@ function headers(settings: PhoenixSettings) {
   return settings.apiKey ? { Authorization: "Bearer " + settings.apiKey } : {};
 }
 
-export async function probePhoenix(database: SwiftPostDatabase) {
+export async function probePhoenix(database: SwinggDatabase) {
   const settings = phoenixSettings(database);
   let response: Response;
   try {
@@ -105,7 +112,7 @@ function assistantError(message: AssistantMessage) {
 const contentTools = new Set(["tavily_search", "web_fetch", "read_skill", "check_content_quality", "get_creation_drafts", "propose_platform_draft", "render_creation_cards"]);
 
 export async function traceAgentRun<T>(
-  database: SwiftPostDatabase | undefined,
+  database: SwinggDatabase | undefined,
   agent: Agent,
   name: string,
   input: string,
@@ -119,10 +126,10 @@ export async function traceAgentRun<T>(
     url: settings.endpoint, headers: headers(settings), timeoutMillis: 5000,
   });
   const provider = new NodeTracerProvider({
-    resource: resourceFromAttributes({ "service.name": "swiftpost", "openinference.project.name": settings.project }),
+    resource: resourceFromAttributes({ "service.name": "swingg", "openinference.project.name": settings.project }),
     spanProcessors: [new BatchSpanProcessor(exporter, { exportTimeoutMillis: 5000 })],
   });
-  const tracer = provider.getTracer("swiftpost.agent");
+  const tracer = provider.getTracer("swingg.agent");
   const attrs = (kind: string): Attributes => ({
     "openinference.span.kind": kind,
     ...(agent.sessionId ? { "session.id": agent.sessionId } : {}),

@@ -1,7 +1,7 @@
 import { UncertainWrite } from "./x-tools.js";
 import type { AppConfig } from "../config.js";
 import { runQualityGate } from "../social/quality-gate.js";
-import type { DraftRecord, SwiftPostDatabase } from "../storage/database.js";
+import type { DraftRecord, SwinggDatabase } from "../storage/database.js";
 import { WechatUncertainWrite } from "./wechat-mcp.js";
 import { publishWechatDraft } from "./wechat-adapter.js";
 import { publishXDraft } from "./x-adapter.js";
@@ -21,7 +21,7 @@ export interface PublishOutcome {
  */
 export async function approveAndPublishDraft(
   config: AppConfig,
-  database: SwiftPostDatabase,
+  database: SwinggDatabase,
   draftId: string,
   target?: { route: string; handle: string; revision: string },
 ): Promise<PublishOutcome> {

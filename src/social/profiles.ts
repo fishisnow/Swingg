@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { accountsDirectory } from "../project-paths.js";
-import type { PersonaRecord, SwiftPostDatabase } from "../storage/database.js";
+import type { PersonaRecord, SwinggDatabase } from "../storage/database.js";
 
 export const PROFILE_DIMENSIONS = [
   "identity",
@@ -64,7 +64,7 @@ export async function ensurePersonaProfileFiles(
 }
 
 export async function ensureStarterPersona(
-  database: SwiftPostDatabase,
+  database: SwinggDatabase,
   baseDir = accountsDirectory,
 ): Promise<PersonaRecord> {
   const existing = database.getDefaultPersona();

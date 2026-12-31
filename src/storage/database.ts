@@ -148,7 +148,7 @@ export interface McpServerRecord {
   updatedAt: string;
 }
 
-export class SwiftPostDatabase {
+export class SwinggDatabase {
   private readonly db: DatabaseSync;
 
   constructor(filename = databasePath) {

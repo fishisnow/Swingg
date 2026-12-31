@@ -13,7 +13,7 @@ import {
   sanitizePersonaSlug,
 } from "../social/profiles.js";
 import { runQualityGate } from "../social/quality-gate.js";
-import type { DraftContentType, PersonaRecord, PlatformId, SwiftPostDatabase } from "../storage/database.js";
+import type { DraftContentType, PersonaRecord, PlatformId, SwinggDatabase } from "../storage/database.js";
 
 export interface SkillDescriptor {
   name: string;
@@ -99,7 +99,7 @@ const contentTypeSchema = Type.Union([
 
 export function createSocialTools(
   config: AppConfig,
-  database: SwiftPostDatabase,
+  database: SwinggDatabase,
   activePersona: PersonaRecord,
 ): AgentTool<any>[] {
   return [
@@ -163,7 +163,7 @@ export function createSocialTools(
     {
       name: "list_available_skills",
       label: "List available skills",
-      description: "列出 SwiftPost 已安装的社媒运营 Skills（名称与用途）。",
+      description: "列出 Swingg 已安装的社媒运营 Skills（名称与用途）。",
       parameters: Type.Object({}),
       async execute() {
         const skills = await listAvailableSkills();

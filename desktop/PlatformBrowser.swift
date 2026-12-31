@@ -56,11 +56,11 @@ final class PlatformBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
                           backing: .buffered, defer: false)
         super.init()
-        window.title = "\(site.label) · \(accountName) — SwiftPost"
+        window.title = "\(site.label) · \(accountName) — Swingg"
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 650, height: 480)
         window.center()
-        window.setFrameAutosaveName("SwiftPostPlatformBrowser")
+        window.setFrameAutosaveName("SwinggPlatformBrowser")
         view.navigationDelegate = self
         view.uiDelegate = self
         configureContent()

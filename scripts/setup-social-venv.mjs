@@ -35,4 +35,4 @@ if (uv) {
 }
 
 run(pythonBin, ["-m", "playwright", "install", "chromium"]);
-console.log(`\n✅ SwiftPost 社媒 Python 环境就绪：${pythonBin}`);
+console.log(`\n✅ Swingg 社媒 Python 环境就绪：${pythonBin}`);

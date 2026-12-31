@@ -1,6 +1,6 @@
-<img src="design/SwiftPost.png" alt="SwiftPost 飞燕图标" width="80" height="80">
+<img src="design/Swingg.png" alt="Swingg 飞燕图标" width="80" height="80">
 
-# SwiftPost
+# Swingg
 
 面向中文创作者的 macOS 社媒工作台。从 RSS 订阅里找线索，为 X、微信公众号和小红书分别起草内容，再在稿件库审阅和提交。
 
@@ -27,7 +27,7 @@ npm run setup:social
 npm run desktop:update
 ```
 
-更新命令会把桌面应用安装到 `~/Applications/SwiftPost.app` 并打开。最新构建包保存在 `release/macos.noindex/SwiftPost.app`。如需更新后暂时保持应用关闭，运行 `npm run desktop:update -- --no-open`。桌面应用会从当前项目目录启动工作台服务。
+更新命令会把桌面应用安装到 `~/Applications/Swingg.app` 并打开。最新构建包保存在 `release/macos.noindex/Swingg.app`。如需更新后暂时保持应用关闭，运行 `npm run desktop:update -- --no-open`。桌面应用会从当前项目目录启动工作台服务。
 
 开发时可以运行 `npm run dev`，再打开 [本地工作台](http://127.0.0.1:4320)。
 
@@ -41,7 +41,7 @@ npm run desktop:update
 | 登录或配置写作模型 | 设置 → 模型。默认可登录 Cursor，也可参考 [.env.example](.env.example) 配置 OpenAI 兼容网关 |
 | 配置思考深度 | 设置 → 模型 → 配置 → 思考深度；档位会按当前模型能力自动适配（例如 DeepSeek v4.1 提供低／高／最高），自由创作输入框的模型标签会显示当前档位 |
 | 配置 Tavily 联网搜索 | 设置 → 工具连接 → Tavily 联网搜索。批量粘贴多个 Key 后可保存并测试搜索 |
-| 连接 Phoenix 追踪 | 设置 → 工具连接 → Phoenix 追踪。填写地址、Collector 端点、项目名、API Key，选择是否启用和采集对话内容后可测试连接。SwiftPost 菜单中的 SwiftPost Trace（⌘T）可直接打开追踪界面 |
+| 连接 Phoenix 追踪 | 设置 → 工具连接 → Phoenix 追踪。填写地址、Collector 端点、项目名、API Key，选择是否启用和采集对话内容后可测试连接。Swingg 菜单中的 Swingg Trace（⌘T）可直接打开追踪界面 |
 | 连接发布账号 | 平台账号。各平台需要完成对应授权，公众号开发凭据和出口 IP 白名单可在微信公众平台配置 |
 
 每日精选在本地服务运行时，于本机时间上午 8 点后处理有候选线索的主题。Apple 翻译需要 macOS 26+。首次使用时，可在「系统设置 → 通用 → 语言与地区 → 翻译语言」下载简体中文及所需原文语言。
@@ -54,16 +54,16 @@ npm run desktop:update
 
 ## 小红书 MCP 连接
 
-Apple Silicon Mac 在项目目录运行一次 `npm run setup:xhs`，即可安装并校验上游 v2.8.1。打开 SwiftPost 的「平台账号 → 小红书 → 扫码连接」，用小红书 App 扫码并在手机上确认。已授权的账号可以在同一页点击「检查连接」。组件首次启动会下载上游浏览器。也可在 `.env` 用 `SWIFTPOST_XHS_MCP_BIN` 指向自行编译的兼容版本。原有 Playwright 连接需要重新扫码。详见 [上游发布说明](https://github.com/xpzouying/xiaohongshu-mcp/releases/tag/v2.8.1)。
+Apple Silicon Mac 在项目目录运行一次 `npm run setup:xhs`，即可安装并校验上游 v2.8.1。打开 Swingg 的「平台账号 → 小红书 → 扫码连接」，用小红书 App 扫码并在手机上确认。已授权的账号可以在同一页点击「检查连接」。组件首次启动会下载上游浏览器。也可在 `.env` 用 `SWIFTPOST_XHS_MCP_BIN` 指向自行编译的兼容版本。原有 Playwright 连接需要重新扫码。详见 [上游发布说明](https://github.com/xpzouying/xiaohongshu-mcp/releases/tag/v2.8.1)。
 
-| 能力 | 上游工作方式 | SwiftPost 接入 |
+| 能力 | 上游工作方式 | Swingg 接入 |
 | --- | --- | --- |
 | 扫码登录 | 无头浏览器打开小红书网页。取码后浏览器在后台等待扫码，成功后保存 Cookie | 每个账号组使用独立的本地进程与 Cookie 路径，账号页展示二维码和进度 |
 | 登录状态 | 浏览器读取登录状态，并尝试返回昵称和用户 ID | 扫码后核验并保存账号信息，提交前再次核验 |
 | 图文发布 | 创作服务上传图片并填入标题、正文、标签。上游返回发布状态 | 稿件经过质检和人工确认后才提交，回执入口指向创作中心 |
 | 其他上游能力 | 视频发布、信息流、搜索、笔记详情、用户资料、评论与回复、点赞收藏、通知 | 本次平台账号接入覆盖登录、验证和图文发布 |
 
-SwiftPost 调用上游的本机 REST 接口。上游同时提供 MCP 接口，两者共用浏览器和业务逻辑。扫码和发布使用对应账号组的 `data/runtime/xiaohongshu/<账号组 ID>/cookies.json`。二维码保留在服务内存中，发布时传递本机图片绝对路径。上游图文回执提供状态，创作中心可用于核对具体笔记。相关源码可从 [接口路由](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.8.1/routes.go)、[登录与发布服务](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.8.1/service.go) 和 [Cookie 存储](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.8.1/cookies/cookies.go) 开始阅读。
+Swingg 调用上游的本机 REST 接口。上游同时提供 MCP 接口，两者共用浏览器和业务逻辑。扫码和发布使用对应账号组的 `data/runtime/xiaohongshu/<账号组 ID>/cookies.json`。二维码保留在服务内存中，发布时传递本机图片绝对路径。上游图文回执提供状态，创作中心可用于核对具体笔记。相关源码可从 [接口路由](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.8.1/routes.go)、[登录与发布服务](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.8.1/service.go) 和 [Cookie 存储](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.8.1/cookies/cookies.go) 开始阅读。
 
 ## 开发与本地数据
 
