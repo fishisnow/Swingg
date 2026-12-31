@@ -1,6 +1,6 @@
 # Swingg · Mac 社媒工作台
 
-工作台用同一份账号组组织选题、稿件、平台连接和写作偏好。主界面按 [DESIGN.md](DESIGN.md) 的石墨灰度系统实现，直接加载 [variables.css](variables.css)。[tokens.json](tokens.json) 和 [theme.css](theme.css) 可用于核对设计值。应用使用原创[飞燕图标](Swingg.png)；界面里只用同一套线标。
+工作台用同一份账号组组织选题、稿件、平台连接和写作偏好。主界面按 [DESIGN.md](DESIGN.md) 的石墨灰度系统实现，直接加载 [variables.css](variables.css)。[tokens.json](tokens.json) 和 [theme.css](theme.css) 可用于核对设计值。[双翼图标](Swingg.png)是桌面应用和项目主页共用的品牌标识。
 
 ## 平台浏览
 

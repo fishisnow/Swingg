@@ -55,7 +55,7 @@ describe("creation Agent session", () => {
       proposals: {},
     };
     const chat = db.createChat(persona.id, "test creation", creation);
-    const agent = {} as Agent;
+    const agent = { state: { messages: chat.messages } } as unknown as Agent;
     const tools = creationTools(loadConfig({}), creation, () => agent);
     const propose = tools.find((tool) => tool.name === "propose_platform_draft")!;
     const proposal = {
@@ -76,6 +76,7 @@ describe("creation Agent session", () => {
         { role: "assistant", content: [{ type: "text", text: "请确认读者和角度。" }], stopReason: "stop" },
       );
       beginCreationTurn(db, chat, agent);
+      chat.messages.push({ role: "user", content: "可以开始起草" });
       const result = await propose.execute("call-2", proposal) as {
         content: Array<{ text: string }>;
       };
@@ -85,6 +86,7 @@ describe("creation Agent session", () => {
       });
       const finished = finishCreationTurn(chat, agent)!;
       expect(finished.previewId).toBeTruthy();
+      expect(finished.previews?.[0]).toMatchObject({ id: finished.previewId, turn: 2 });
       expect(finished.proposals.x?.body).toBe(proposal.body);
       expect(db.listDrafts({ personaId: persona.id })).toHaveLength(0);
 
@@ -102,6 +104,7 @@ describe("creation Agent session", () => {
       expect(saved.creation.targets.x?.id).toBe(saved.drafts[0]!.id);
       expect(saved.creation.proposals).toEqual({});
       expect(saved.creation.previewId).toBeUndefined();
+      expect(saved.creation.previews?.[0]?.saved?.x?.id).toBe(saved.drafts[0]!.id);
       expect(recordCreation).toHaveBeenCalledOnce();
       expect(() => saveCreation(db, { recordCreation } as unknown as Newsroom, db.getChat(chat.id)!, finished.previewId))
         .toThrow("候选稿已变化");
@@ -129,11 +132,12 @@ describe("creation Agent session", () => {
         proposals: {},
       };
       const chat = db.createChat(persona.id, "test revision", creation);
-      const agent = {} as Agent;
+      const agent = { state: { messages: chat.messages } } as unknown as Agent;
       const tools = creationTools(loadConfig({}), creation, () => agent);
       const propose = tools.find((tool) => tool.name === "propose_platform_draft")!;
       try {
         beginCreationTurn(db, chat, agent);
+        chat.messages.push({ role: "user", content: "修改这份稿件" });
         const result = await propose.execute("call-1", {
           platform: "x",
           title: "新标题",
@@ -146,6 +150,23 @@ describe("creation Agent session", () => {
         const finished = finishCreationTurn(chat, agent)!;
         expect(finished.proposals.x).toMatchObject({ title: "新标题", body: "这是修改后的正文。" });
         expect(finished.proposals.x?.target).toEqual({ id: draft.id, revision: draft.updatedAt });
+        chat.creation = finished;
+        chat.messages.push({ role: "assistant", content: "已提交候选稿。" });
+        beginCreationTurn(db, chat, agent);
+        chat.messages.push({ role: "user", content: "再缩短一点" });
+        const readDrafts = tools.find(tool => tool.name === "get_creation_drafts")!;
+        const drafts = await readDrafts.execute("read", {}) as { content: Array<{ text: string }> };
+        expect(JSON.parse(drafts.content[0]!.text)).toMatchObject({
+          pendingProposals: [{ body: "这是修改后的正文。" }],
+        });
+        await propose.execute("call-2", {
+          platform: "x", title: "新标题", body: "更短的正文。", summary: "", tags: [], evidence: "",
+        });
+        const revised = finishCreationTurn(chat, agent)!;
+        expect(revised.previews).toMatchObject([
+          { id: finished.previewId, turn: 0, proposals: { x: { body: "这是修改后的正文。" } } },
+          { id: revised.previewId, turn: 2, proposals: { x: { body: "更短的正文。" } } },
+        ]);
         const rules = await loadCreationRules(creation);
         expect(rules).toContain("本轮调用 propose_platform_draft");
         expect(rules).not.toContain("此轮不能生成候选稿");

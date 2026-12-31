@@ -70,7 +70,15 @@ export async function buildMacOS() {
         "-target", `${arch}-apple-macosx26.0`, path.join(workspace, "scripts", "translate-feed.swift"), "-o", translator]);
       run("/usr/bin/codesign", ["--force", "--sign", "-", translator]);
     }
-    run("/usr/bin/xcrun", ["swift", "-module-cache-path", cache, path.join(workspace, "desktop", "icon.swift"), iconset]);
+    const icon = path.join(workspace, "design", "Swingg.png");
+    for (const size of [16, 32, 128, 256, 512]) {
+      for (const scale of [1, 2]) {
+        const pixels = String(size * scale);
+        const suffix = scale === 2 ? "@2x" : "";
+        const output = path.join(iconset, `icon_${size}x${size}${suffix}.png`);
+        run("/usr/bin/sips", ["-z", pixels, pixels, icon, "--out", output]);
+      }
+    }
     run("/usr/bin/iconutil", ["-c", "icns", iconset, "-o", path.join(resources, "Swingg.icns")]);
     run("/usr/bin/plutil", ["-lint", plist]);
     run("/usr/bin/codesign", ["--force", "--sign", "-", app]);

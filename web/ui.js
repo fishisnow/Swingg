@@ -90,11 +90,11 @@ export function modal(title, html, submit, onsubmit) {
   if (dlg.open) dlg.close();
   dlg.innerHTML = `<form><header><h2>${esc(title)}</h2>${button("close", "关闭", "close", "icon-only")}</header>
     <div class="dialog-body">${html}</div><p class="error" role="alert"></p>
-    ${submit ? `<footer>${button("close", "取消")}<button class="primary">${esc(submit)}</button></footer>` : ""}</form>`;
+    ${submit ? `<footer>${button("close", "取消")}<button type="submit" class="primary">${esc(submit)}</button></footer>` : ""}</form>`;
   dlg.querySelector("form").onsubmit = async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
-    const send = form.querySelector(".primary");
+    const send = form.querySelector('footer button[type="submit"]');
     if (!send || send.disabled) return;
     send.disabled = true;
     send.classList.add("loading");

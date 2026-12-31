@@ -1,4 +1,4 @@
-<img src="design/Swingg.png" alt="Swingg 飞燕图标" width="80" height="80">
+<img src="design/Swingg.png" alt="Swingg 双翼图标" width="80" height="80">
 
 # Swingg
 

@@ -15,7 +15,7 @@ import { createSwinggChatAgent } from "./chat/swingg-chat-agent.js";
 import { isThinkingLevel, loadConfig, thinkingLevels, type AppConfig } from "./config.js";
 import { configurePhoenix, probePhoenix, publicPhoenixSettings, traceAgentRun } from "./integrations/phoenix.js";
 import { tavilySearch } from "./integrations/tavily.js";
-import { beginCreationTurn, cancelCreationTurn, finishCreationTurn, isEditableDraft, saveCreation } from "./social/creation.js";
+import { beginCreationTurn, cancelCreationTurn, creationPreviews, finishCreationTurn, isEditableDraft, saveCreation } from "./social/creation.js";
 import { refreshMcpServerTools } from "./mcp/agent-tools.js";
 import { approveAndPublishDraft } from "./platforms/publisher.js";
 import {
@@ -424,9 +424,13 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
 
   const revisionChat = /^\/api\/drafts\/([^/]+)\/creation$/.exec(pathname);
   if (revisionChat && method === "POST") {
+    const body = await readJsonBody(req);
     const draft = ctx.database.getDraft(decodeURIComponent(revisionChat[1]!));
     if (!draft) return sendJson(res, 404, { error: "稿件不存在。" });
     if (!isEditableDraft(draft, draft.personaId)) throw new ChatSessionError("稿件已进入发布流程，无法修改。", 409);
+    if (body.revision !== undefined && body.revision !== draft.updatedAt) {
+      throw new ChatSessionError("稿件已更新，请重新打开稿件后发送修改指令。", 409);
+    }
     const { compaction: _compaction, ...chat } = ctx.database.createChat(draft.personaId,
       `修改 · ${(draft.title || draft.body).slice(0, 70)}`, {
         platforms: [draft.platform],
@@ -445,9 +449,13 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
       return sendJson(res, 200, { draft, logs: ctx.database.listPublishLogs(draftId, 20) });
     }
     if (method === "PATCH") {
+      const body = await readJsonBody(req, 16 * 1024 * 1024);
       const current = ctx.database.getDraft(draftId);
       if (!current) return sendJson(res, 404, { error: "草稿不存在。" });
-      const body = await readJsonBody(req, 16 * 1024 * 1024);
+      if (body.revision !== undefined &&
+          (body.revision !== current.updatedAt || !isEditableDraft(current, current.personaId))) {
+        throw new ChatSessionError("稿件已更新或进入发布流程，请重新打开稿件。", 409);
+      }
       const nextTitle = typeof body.title === "string" ? body.title : current.title;
       const nextBody = typeof body.body === "string" ? body.body : current.body;
       const nextSummary = typeof body.summary === "string" ? body.summary : current.summary;
@@ -623,7 +631,7 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
       if (body.confirmed !== true) {
         return sendJson(res, 400, { error: "发布前必须显式传入 confirmed: true（人工确认闸门）。" });
       }
-      if (draft.platform === "wechat_oa" && body.revision !== undefined && body.revision !== ctx.database.getDraft(draftId)?.updatedAt) {
+      if (body.revision !== undefined && body.revision !== ctx.database.getDraft(draftId)?.updatedAt) {
         throw new ChatSessionError("稿件已变化，请重新预览。", 409);
       }
       const outcome = await approveAndPublishDraft(ctx.config, ctx.database, draftId,
@@ -672,7 +680,7 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
           createdAt: chat.createdAt,
           updatedAt: chat.updatedAt,
           messages: visibleChatMessages(live ?? chat.messages, chatId),
-          creation: chat.creation,
+          creation: chat.creation && { ...chat.creation, previews: creationPreviews(chat) },
         },
       });
     }
@@ -756,7 +764,7 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
         chatId,
         title: nextTitle,
         messages: visibleChatMessages(agent.state.messages, chatId),
-        creation: creation ?? stored.creation,
+        creation: creation ?? (stored.creation && { ...stored.creation, previews: creationPreviews(stored) }),
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

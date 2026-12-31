@@ -1,8 +1,9 @@
 import { newsroomScreen, newsroomActions, threadScreen, reviewPane } from "./newsroom.js";
-import { $, api, post, button, esc, icon, input, modal, notify, popup, platforms, draftStatus } from "./ui.js";
+import { $, api, post, button, esc, icon, input, modal, notify, popup, platforms, draftStatus, outputURL } from "./ui.js";
 import { draftScreen, draftActions } from "./drafts.js";
 import { accountScreen, settingsScreen, connectionActions, thinkingLabel } from "./connections.js";
 import { renderMarkdown } from "./markdown.js";
+import { bindPreviewGalleries, previewGallery } from "./image-gallery.js";
 
 if (window.webkit?.messageHandlers?.openPlatform) document.documentElement.classList.add("native");
 
@@ -25,7 +26,6 @@ const state = {
   readingImages: new Set(),
   sending: new Set(),
   pending: new Map(),
-  dirty: false,
   paletteIndex: 0,
 };
 const prompts = {
@@ -169,35 +169,72 @@ function creationBrief(chat) {
   </div>`;
 }
 
-function proposalPreview(chat, busy) {
-  const creation = chat?.creation;
-  if (!creation) return "";
-  const proposals = Object.values(creation.proposals);
-  const drafts = Object.entries(creation.targets);
+function previewCards(preview, creation, busy) {
+  if (!preview) return "";
+  const proposals = Object.values(preview.proposals);
+  const current = preview.id === creation.previewId;
   const ready = creation.platforms.every(platform => creation.proposals[platform] || creation.targets[platform]);
-  return `<section class="creation-preview">
-    ${proposals.map(proposal => `<details open class="creation-proposal">
-      <summary><b>${esc(platforms[proposal.platform])}候选稿</b> · ${proposal.qualityReport.passed ? "质检通过" : "待修改"}</summary>
-      <h3>${esc(proposal.title || "无标题")}</h3>
-      ${proposal.summary ? `<p>${esc(proposal.summary)}</p>` : ""}
-      <div class="review">${esc(proposal.body)}</div>
-      ${proposal.tags.length ? `<p>${esc(proposal.tags.map(tag => "#" + tag).join(" "))}</p>` : ""}
-      <div class="review-cards">${proposal.mediaPaths.map((path, index) => {
-        const relative = path.split("/outputs/").at(-1);
-        return relative !== path ? `<img loading="lazy" alt="配图 ${index + 1}" src="/api/outputs/${relative.split("/").map(encodeURIComponent).join("/")}">` : "";
-      }).join("")}</div>
-      ${proposal.evidence ? `<p class="review">${esc(proposal.evidence)}</p>` : ""}
-      ${proposal.qualityReport.issues.map(issue => `<small class="creation-issue">${esc(issue.message)}</small>`).join("")}
-    </details>`).join("")}
-    ${proposals.length ? `<div class="actions">${ready && !busy
-      ? button("save-creation", "确认保存到稿件库", "tick", "primary")
+  const stateLabel = preview.saved ? "已保存" : current ? "" : "历史版本";
+  return `<section class="creation-preview" aria-label="候选稿">
+    ${proposals.map(proposal => {
+      const cover = proposal.mediaPaths.map(outputURL).find(Boolean);
+      return `<article class="creation-proposal">
+        ${cover ? `<img class="creation-cover" src="${esc(cover)}" alt="" loading="lazy">` : ""}
+        <div class="creation-excerpt">
+          <small>${esc(platforms[proposal.platform])}候选稿 · ${proposal.qualityReport.passed ? "质检通过" : "待修改"}${stateLabel ? " · " + stateLabel : ""}</small>
+          <h3>${esc(proposal.title || "无标题")}</h3>
+          <p>${esc(proposal.summary || proposal.body)}</p>
+        </div>
+        ${button("proposal-detail", "查看详情", "next", "", preview.id + ":" + proposal.platform)}
+      </article>`;
+    }).join("")}
+    ${current ? `<div class="actions">${ready && !busy
+      ? button("save-creation", proposals.every(proposal => proposal.target) ? "采用修改" : "确认保存到稿件库", "tick", "primary", preview.id)
       : !ready ? "<small>所有已选平台提交候选稿后即可保存。</small>" : ""}
-      ${drafts.length && proposals.length ? "<small>确认保存后才会更新原稿件。</small>" : ""}</div>` : ""}
-    ${drafts.length ? `<div class="actions">${drafts.map(([platform, draft]) => button("inspect", creation.proposals[platform] ? "查看" + platforms[platform] + "原稿" : "打开" + platforms[platform] + "稿件", "next", "", draft.id)).join("")}</div>` : ""}
+      ${proposals.filter(proposal => proposal.target).map(proposal =>
+        button("inspect", "查看" + platforms[proposal.platform] + "原稿", "next", "", proposal.target.id)).join("")}
+    </div>` : ""}
+    ${preview.saved ? `<div class="actions">${Object.entries(preview.saved).map(([platform, draft]) =>
+      button("inspect", "打开" + platforms[platform] + "稿件", "next", "", draft.id)).join("")}</div>` : ""}
   </section>`;
 }
 
-function messageSignature(message, index, total, busy) {
+function showProposal(id) {
+  const [previewId, platform] = id.split(":");
+  const preview = state.chat?.creation?.previews?.find(item => item.id === previewId);
+  const proposal = preview?.proposals[platform];
+  if (!proposal) return;
+  const images = proposal.mediaPaths.map(path => ({ preview: outputURL(path) }));
+  modal(platforms[platform] + "候选稿", `<article class="proposal-detail">
+    ${previewGallery(images)}
+    <h2>${esc(proposal.title || "无标题")}</h2>
+    ${proposal.summary ? `<p>${esc(proposal.summary)}</p>` : ""}
+    ${platform === "wechat_oa" || proposal.contentType === "article"
+      ? `<div class="markdown">${renderMarkdown(proposal.body)}</div>`
+      : `<div class="review">${esc(proposal.body)}</div>`}
+    ${proposal.tags.length ? `<p>${esc(proposal.tags.map(tag => "#" + tag).join(" "))}</p>` : ""}
+    ${proposal.qualityReport.issues.map(issue => `<small>${esc(issue.message)}</small>`).join("")}
+    ${proposal.evidence ? `<details><summary>审稿备注与来源</summary><div class="review">${esc(proposal.evidence)}</div></details>` : ""}
+  </article>`);
+  bindPreviewGalleries($("dialog"));
+}
+
+function displayedMessages(chat, key) {
+  const messages = [...(chat?.messages || [])];
+  const pending = state.pending.get(key);
+  if (pending && !sameUserMessage(messages[pending.index], pending)) messages.push(pending);
+  return messages;
+}
+
+function previewsByMessage(messages, creation) {
+  const byTurn = new Map((creation?.previews || []).map(preview => [preview.turn, preview]));
+  const lastReply = messages.findLastIndex(message => message.role === "assistant");
+  return messages.map((message, index) => message.role === "assistant"
+    ? byTurn.get(message.turn) ?? (index === lastReply ? byTurn.get(undefined) : undefined)
+    : undefined);
+}
+
+function messageSignature(message, streaming, preview, creation, busy) {
   return JSON.stringify([
     message.role,
     message.text || "",
@@ -206,32 +243,37 @@ function messageSignature(message, index, total, busy) {
     message.durationMs ?? null,
     (message.images || []).length,
     message.error || "",
-    busy && index === total - 1,
+    streaming,
+    preview?.id,
+    preview?.saved,
+    preview?.id === creation?.previewId && busy,
+    preview?.id === creation?.previewId,
   ]);
 }
 
-function messageHtml(message, index, total, busy) {
-  const signature = messageSignature(message, index, total, busy);
+function messageHtml(message, streaming, preview, creation, busy) {
+  const signature = messageSignature(message, streaming, preview, creation, busy);
   const images = message.images?.length
     ? `<div class="message-images">${message.images.map((url, i) => `<img src="${esc(url)}" alt="创作图片 ${i + 1}" loading="lazy">`).join("")}</div>`
     : "";
   const thinking = message.thinking
-    ? `<div class="thinking-block"><div class="thinking-head"><span class="thinking-label">${icon("spark")}<b>思考过程</b></span><small class="thinking-state">${busy && index === total - 1 ? "实时输出中…" : "已完成"}</small></div><div class="thinking-content">${esc(message.thinking)}</div></div>`
+    ? `<div class="thinking-block"><div class="thinking-head"><span class="thinking-label">${icon("spark")}<b>思考过程</b></span><small class="thinking-state">${streaming ? "实时输出中…" : "已完成"}</small></div><div class="thinking-content">${esc(message.thinking)}</div></div>`
     : "";
   const body = message.role === "user" ? esc(message.text) : `${thinking}<div class="markdown">${renderMarkdown(message.text)}</div>`;
   const error = message.error ? `<p class="error">${esc(message.error)}</p>` : "";
   const activity = message.tools?.length
     ? `<div class="activity">${message.tools.map((tool) => `<span>${esc(toolLabels[tool] || ("已调用 " + tool))}</span>`).join("")}${message.durationMs ? `<span>${Math.round(message.durationMs / 1000)} 秒</span>` : ""}</div>`
     : "";
-  return `<div class="message ${message.role === "user" ? "mine" : "reply"}" data-sig="${esc(signature)}">${images}${body}${error}${activity}</div>`;
+  return `<div class="message ${message.role === "user" ? "mine" : "reply"}" data-sig="${esc(signature)}">${images}${body}${error}${activity}${previewCards(preview, creation, busy)}</div>`;
 }
 
 function writeScreen() {
   const key = conversationKey();
-  const messages = [...(state.chat?.messages || [])];
-  const pending = state.pending.get(key);
-  if (pending && !messages.some((message) => sameUserMessage(message, pending))) messages.push(pending);
+  const messages = displayedMessages(state.chat, key);
+  const creation = state.chat?.creation;
+  const previews = previewsByMessage(messages, creation);
   const busy = state.sending.has(key) || state.chat?.status === "running";
+  const streaming = state.pending.has(key) || state.chat?.status === "running";
   const images = pendingImages(key);
   const modelName = state.data.settings.model === "auto" ? "自动" : state.data.settings.model;
   const thinkingName = thinkingLabel(state.data.settings.thinkingLevel || "medium");
@@ -240,11 +282,10 @@ function writeScreen() {
     ${
       messages.length
         ? `<div class="messages" aria-live="polite"><div class="column">
-      <div id="chat-stream">${messages.map((m, index) => messageHtml(m, index, messages.length, busy)).join("")}${
-        busy ? `<div class="agent-busy"><span></span>创作 Agent 正在处理…</div>` : ""
+      <div id="chat-stream">${messages.map((m, index) => messageHtml(m, streaming && index === messages.length - 1, previews[index], creation, busy)).join("")}${
+        streaming ? `<div class="agent-busy"><span></span>创作 Agent 正在处理…</div>` : ""
       }</div>
-      ${proposalPreview(state.chat, busy)}
-    </div></div>`
+    </div></div>${button("latest-message", "回到最新消息", "down", "latest-message")}`
         : ""
     }
     <div class="column composer">
@@ -256,7 +297,7 @@ function writeScreen() {
           <input id="compose-image-input" type="file" accept="image/jpeg,image/png" multiple hidden>
           <button type="button" class="compose-add" data-action="add-compose-images" title="添加图片 · 可粘贴或拖入" aria-label="添加图片" ${busy ? "disabled" : ""}>${icon("image")}</button>
           <button type="button" class="compose-model" data-action="model" title="写作模型 · ${esc(modelName)} · ${esc(thinkingName)}" aria-label="写作模型 · ${esc(modelName)} · ${esc(thinkingName)}"><span class="clip compose-model-name">${esc(modelName)}</span><span class="compose-thinking">· ${esc(thinkingName)}</span>${icon("down")}</button>
-          <button class="send" type="submit" title="发送 ⌘ ↵" aria-label="发送" ${busy || state.readingImages.has(key) ? "disabled" : ""}>${icon("send")}</button>
+          <button class="send" type="submit" title="Enter 发送，Shift+Enter 换行" aria-label="发送" ${busy || state.readingImages.has(key) ? "disabled" : ""}>${icon("send")}</button>
         </div>
       </form>
       ${messages.length || state.chat?.creation ? "" : `<div class="shortcuts">${button("prompt", "写短帖", "x", "", "short")}${button("prompt", "一稿三平台", "layers", "", "adapt")}${button("prompt", "润色文字", "edit", "", "polish")}</div>`}
@@ -291,8 +332,19 @@ function renderReview() {
   pane.innerHTML = open ? html : "";
 }
 
+function atBottom(element) {
+  return element.scrollHeight - element.clientHeight - element.scrollTop < 40;
+}
+
+function updateLatestButton(messages) {
+  const button = document.querySelector(".latest-message");
+  if (button) button.hidden = atBottom(messages);
+}
+
 function render() {
-  state.dirty = false;
+  const previousMessages = document.querySelector(".messages");
+  const sameChat = previousMessages?.dataset.chatKey === conversationKey();
+  const scrollTop = sameChat && !atBottom(previousMessages) ? previousMessages.scrollTop : null;
   sidebar();
   const reviewHtml = reviewPane(state);
   const reviewVisible = Boolean(state.reviewOpen && reviewHtml);
@@ -313,35 +365,53 @@ function render() {
     settings: settingsScreen,
   };
   $("page").innerHTML = screens[state.view](state);
+  if (state.view === "drafts") bindPreviewGalleries($("page"));
   $("page").scrollTop = 0;
   const messages = document.querySelector(".messages");
-  if (messages) messages.scrollTop = messages.scrollHeight;
+  if (messages) {
+    messages.dataset.chatKey = conversationKey();
+    messages.scrollTop = scrollTop ?? messages.scrollHeight;
+    messages.onscroll = () => updateLatestButton(messages);
+    updateLatestButton(messages);
+  }
   const thinkingBoxes = document.querySelectorAll(".thinking-content");
   const thinkingContent = thinkingBoxes[thinkingBoxes.length - 1];
   if (thinkingContent) thinkingContent.scrollTop = thinkingContent.scrollHeight;
   if ($("compose")) $("compose").onsubmit = send;
+  if ($("draft-revision")) $("draft-revision").onsubmit = reviseDraft;
   renderReview();
 }
 
-function updateWriteLive() {
+function updateWriteLive(forceBottom = false) {
   if (state.view !== "write") return;
   const key = conversationKey();
   const stream = $("chat-stream");
   if (!stream) return;
-  const messages = [...(state.chat?.messages || [])];
-  const pending = state.pending.get(key);
-  if (pending && !messages.some((message) => sameUserMessage(message, pending))) messages.push(pending);
+  const messages = displayedMessages(state.chat, key);
+  const creation = state.chat?.creation;
+  const previews = previewsByMessage(messages, creation);
   const busy = state.sending.has(key) || state.chat?.status === "running";
+  const streaming = state.pending.has(key) || state.chat?.status === "running";
+  const container = stream.closest(".messages");
+  const follow = forceBottom || atBottom(container);
   const nodes = [...stream.querySelectorAll(":scope > .message")];
   messages.forEach((message, index) => {
-    const signature = messageSignature(message, index, messages.length, busy);
+    const live = streaming && index === messages.length - 1;
+    const preview = previews[index];
+    const signature = messageSignature(message, live, preview, creation, busy);
     const current = nodes[index];
     if (current?.dataset.sig === signature) return;
     const template = document.createElement("template");
-    template.innerHTML = messageHtml(message, index, messages.length, busy);
+    template.innerHTML = messageHtml(message, live, preview, creation, busy);
     const next = template.content.firstElementChild;
     if (!next) return;
-    if (current) current.replaceWith(next);
+    if (current) {
+      const oldThinking = current.querySelector(".thinking-content");
+      const newThinking = next.querySelector(".thinking-content");
+      const thinkingTop = oldThinking && !atBottom(oldThinking) ? oldThinking.scrollTop : null;
+      current.replaceWith(next);
+      if (newThinking) newThinking.scrollTop = thinkingTop ?? newThinking.scrollHeight;
+    }
     else {
       const status = stream.querySelector(":scope > .agent-busy");
       if (status) status.before(next);
@@ -350,29 +420,15 @@ function updateWriteLive() {
   });
   for (let index = messages.length; index < nodes.length; index++) nodes[index].remove();
   const status = stream.querySelector(":scope > .agent-busy");
-  if (busy && !status) stream.insertAdjacentHTML("beforeend", `<div class="agent-busy"><span></span>创作 Agent 正在处理…</div>`);
-  if (!busy && status) status.remove();
-  const container = document.querySelector(".messages");
-  if (container) container.scrollTop = container.scrollHeight;
-  const thinkingBoxes = stream.querySelectorAll(".thinking-content");
-  const thinkingContent = thinkingBoxes[thinkingBoxes.length - 1];
-  if (thinkingContent) thinkingContent.scrollTop = thinkingContent.scrollHeight;
-}
-
-function leave() {
-  if (!state.dirty) return true;
-  modal("放弃未保存的修改？", "<p>留在当前页可以继续编辑。</p>", "放弃修改", () => {
-    state.dirty = false;
-    state.pendingNavigation?.();
-  });
-  return false;
+  if (streaming && !status) stream.insertAdjacentHTML("beforeend", `<div class="agent-busy"><span></span>创作 Agent 正在处理…</div>`);
+  if (!streaming && status) status.remove();
+  if (follow) container.scrollTop = container.scrollHeight;
+  updateLatestButton(container);
 }
 
 function navigate(view, options = {}) {
-  state.pendingNavigation = () => navigate(view, options);
-  if (!leave()) return;
   Object.assign(state, options, { view });
-  if (options.draft || options.leadId || view === "thread") state.reviewOpen = true;
+  if (options.leadId || view === "thread") state.reviewOpen = true;
   else if (!("reviewOpen" in options) && !reviewPane(state)) state.reviewOpen = false;
   render();
 }
@@ -380,6 +436,27 @@ function navigate(view, options = {}) {
 async function send(event) {
   event.preventDefault();
   await sendMessage($("idea").value.trim());
+}
+
+async function reviseDraft(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const draft = state.draft;
+  const input = form.elements.instruction;
+  const submit = form.querySelector('button[type="submit"]');
+  const message = input.value.trim();
+  if (!draft || !message || submit.disabled) return;
+  input.disabled = true;
+  submit.disabled = true;
+  try {
+    const { chat } = await post("drafts/" + draft.id + "/creation", { revision: draft.updatedAt });
+    if (form.isConnected && state.draft === draft) await openCreation(chat, message);
+  } catch (error) {
+    notify(error.message);
+  } finally {
+    input.disabled = false;
+    submit.disabled = false;
+  }
 }
 
 async function openCreation(chat, kickoff) {
@@ -429,11 +506,11 @@ async function sendMessage(text) {
     const attachments = images.map((image) => image.url);
     optimisticMessage = {
       role: "user",
+      index: chat.messages.length,
       text: text || (attachments.length ? "请根据图片提炼可用素材，并给出写作方向。" : ""),
       images: attachments,
     };
     state.pending.set(key, optimisticMessage);
-    chat.messages.push(optimisticMessage);
     if ($("chat-stream")) {
       idea.value = "";
       const composeImages = $("compose-images");
@@ -441,7 +518,7 @@ async function sendMessage(text) {
         composeImages.innerHTML = "";
         composeImages.hidden = true;
       }
-      updateWriteLive();
+      updateWriteLive(true);
     } else {
       render();
     }
@@ -469,7 +546,6 @@ async function sendMessage(text) {
     state.inputs.set(key, text);
     if (images.length) state.images.set(key, images);
     if (state.chat && (state.chat.id === chat?.id || conversationKey() === key)) {
-      state.chat.messages = state.chat.messages.filter((message) => message !== optimisticMessage);
       const saved = await api("chats/" + state.chat.id).catch(() => null);
       if (saved && state.chat?.id === saved.chat.id) Object.assign(state.chat, saved.chat);
     }
@@ -482,16 +558,13 @@ async function sendMessage(text) {
     submit.disabled = false;
     idea.disabled = false;
     if (account === state.account) {
-      const updated = await refresh().catch(() => false);
       if (state.view === "write" && conversationKey() === key) render();
-      else if (updated) sidebar();
+      if (await refresh().catch(() => false)) sidebar();
     }
   }
 }
 
 async function switchAccount(account) {
-  state.pendingNavigation = () => switchAccount(account);
-  if (!leave()) return;
   const previous = state.account;
   state.account = account;
   try {
@@ -519,7 +592,7 @@ function paletteItems(query) {
     items.push({
       label: draft.title || draft.body.split("\n")[0] || "无标题",
       hint: platforms[draft.platform] + " · " + draftStatus(draft),
-      run: () => navigate("drafts", { draft: { ...draft }, reviewOpen: true }),
+      run: () => actions.inspect(draft.id),
     });
   }
   for (const batch of state.data.desk.batches || []) {
@@ -607,16 +680,22 @@ const actions = {
     const { chat } = await api("chats/" + id);
     await openCreation(chat);
   },
-  "save-creation": async () => {
+  "proposal-detail": showProposal,
+  "latest-message": () => {
+    const messages = document.querySelector(".messages");
+    if (messages) messages.scrollTop = messages.scrollHeight;
+  },
+  "save-creation": async (id) => {
     const chat = state.chat;
     const key = conversationKey();
-    if (!chat?.creation?.previewId || state.sending.has(key)) return;
+    if (!chat?.creation?.previewId || chat.creation.previewId !== id || state.sending.has(key) || chat.status === "running") return;
     state.sending.add(key);
     render();
     try {
-      const result = await post("chats/" + chat.id + "/creation/save", { previewId: chat.creation.previewId });
+      const isRevision = Object.values(chat.creation.proposals).every(proposal => proposal.target);
+      const result = await post("chats/" + chat.id + "/creation/save", { previewId: id });
       chat.creation = result.creation;
-      notify("已保存到稿件库");
+      notify(isRevision ? "已采用修改" : "已保存到稿件库");
       await refresh();
     } finally {
       state.sending.delete(key);
@@ -704,7 +783,6 @@ document.addEventListener("click", async (event) => {
 });
 $("page").addEventListener("input", (event) => {
   if (event.target.id === "idea") state.inputs.set(conversationKey(), event.target.value);
-  else if (event.target.closest("[data-edit]")) state.dirty = true;
 });
 $("page").addEventListener("change", (event) => {
   if (event.target.id !== "compose-image-input") return;
@@ -754,7 +832,11 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
-  if (event.key === "Enter" && event.metaKey && event.target.id === "idea") $("compose").requestSubmit();
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 &&
+      (event.target.id === "idea" || (event.target.name === "instruction" && event.target.form?.id === "draft-revision"))) {
+    event.preventDefault();
+    if (!event.repeat) event.target.form.requestSubmit();
+  }
   if (
     event.key === "Escape" &&
     !$("dialog").open &&

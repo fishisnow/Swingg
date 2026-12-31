@@ -124,12 +124,15 @@ describe("web server API & human-approval publish guard", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ personaId, platform: "x", body: "待修改的稿件。" }),
       }).then((r) => r.json());
-      const revision = await request(`/api/drafts/${created.draft.id}/creation`, "POST", {});
+      const draftUrl = `/api/drafts/${created.draft.id}`;
+      expect((await request(draftUrl + "/creation", "POST", { revision: "outdated" })).status).toBe(409);
+      expect((await request(draftUrl, "PATCH", { revision: "outdated", body: "不得覆盖原稿" })).status).toBe(409);
+      const revision = await request(draftUrl + "/creation", "POST", { revision: created.draft.updatedAt });
       expect(revision.status).toBe(201);
       const { chat } = await revision.json();
       expect(chat.creation).toMatchObject({
         platforms: ["x"],
-        targets: { x: { id: created.draft.id } },
+        targets: { x: { id: created.draft.id, revision: created.draft.updatedAt } },
         proposals: {},
       });
       const loadedChat = await fetch(`${baseUrl}/api/chats/${chat.id}`).then((r) => r.json());

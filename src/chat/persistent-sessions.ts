@@ -102,6 +102,7 @@ export interface VisibleChatMessage {
   tools: string[];
   durationMs: number | null;
   images?: string[];
+  turn?: number;
 }
 
 export function userMessageImages(message: unknown): ImageContent[] {
@@ -121,6 +122,7 @@ export function visibleChatMessages(messages: readonly unknown[], chatId: string
   let turnOpen = false;
   let startedAt: number | null = null;
   let endedAt: number | null = null;
+  let turn = 0;
 
   const flush = () => {
     if (!turnOpen) return;
@@ -130,6 +132,7 @@ export function visibleChatMessages(messages: readonly unknown[], chatId: string
     }
     visible.push({
       role: "assistant",
+      turn,
       text: pendingText.join("\n\n").trim(),
       thinking: pendingThinking.join("\n\n").trim(),
       error: pendingError,
@@ -154,6 +157,7 @@ export function visibleChatMessages(messages: readonly unknown[], chatId: string
         `/api/chats/${encodeURIComponent(chatId)}/images/${index}/${image}`);
       if (!text && !images.length) continue;
       turnOpen = true;
+      turn = index;
       startedAt = ts;
       endedAt = ts;
       visible.push({ role: "user", text, thinking: "", error: null, tools: [], durationMs: null, ...(images.length ? { images } : {}) });

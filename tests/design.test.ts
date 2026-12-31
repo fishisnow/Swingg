@@ -33,7 +33,7 @@ it("serves Swingg tokens and keeps the theme and desktop components aligned", ()
   for (const [, name] of css.matchAll(/var\(--([\w-]+)\)/g)) {
     expect(name! in source || css.includes("--" + name + ":") || read("design/variables.css").includes("--" + name + ":")).toBe(true);
   }
-  expect(read("web/app.js")).not.toContain("/mark.svg");
+  expect(read("web/app.js")).not.toContain("/mark.png");
   expect(read("design/DESIGN.md")).toContain("graphite ink on warm paper");
   expect(read("design/tokens.json")).toContain("sidebar-mist");
 });

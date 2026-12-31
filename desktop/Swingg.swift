@@ -72,6 +72,7 @@ final class SwinggDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
 
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowItem.submenu = windowMenu
@@ -97,6 +98,7 @@ final class SwinggDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.minSize = NSSize(width: 940, height: 580)
+        window.isReleasedWhenClosed = false
         window.delegate = self
         window.setFrameAutosaveName("SwinggWorkbench")
         window.center()
@@ -268,7 +270,13 @@ final class SwinggDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, W
         window.screen?.visibleFrame ?? newFrame
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !window.isVisible else { return true }
+        window.makeKeyAndOrderFront(nil)
+        return false
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         startup?.cancel()

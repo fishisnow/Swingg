@@ -10,12 +10,13 @@ import {
   choice,
   modal,
   notify,
-  row,
   tabs,
   platforms,
   draftStatus as status,
   outputURL as outputImageURL,
 } from "./ui.js";
+import { renderMarkdown } from "./markdown.js";
+import { bindImageGallery, bindPreviewGalleries, imageGallery, previewGallery } from "./image-gallery.js";
 
 const modes = { post: "短帖", thread: "串文", article: "长文" };
 function checks(report) {
@@ -48,16 +49,6 @@ function xhsChecks(report) {
   </div>`;
 }
 
-function xhsStageHtml(images, index) {
-  const image = images[index];
-  return `<div class="xhs-stage">
-    ${image?.preview ? `<img src="${esc(image.preview)}" alt="配图 ${index + 1}">` : `<div class="xhs-missing">${images.length ? "无法预览这张图片" : "还没有配图"}</div>`}
-    ${images.length > 1 ? `<button type="button" class="xhs-nav xhs-prev" data-xhs-nav="-1" aria-label="上一张">${icon("back")}</button>
-      <button type="button" class="xhs-nav xhs-next" data-xhs-nav="1" aria-label="下一张">${icon("next")}</button>` : ""}
-    ${images.length ? `<span class="xhs-counter">${index + 1} / ${images.length}</span>` : ""}
-  </div>`;
-}
-
 function xhsThumbsHtml(images, index) {
   return images
     .map(
@@ -69,15 +60,15 @@ function xhsThumbsHtml(images, index) {
     .join("") || "<small>还没有配图，点击“添加图片”补充。</small>";
 }
 
-function coverField(draft, locked) {
+function coverField(draft) {
   const stored = draft.mediaPaths[0];
   const preview = outputImageURL(stored);
   return `<div class="wechat-cover">
     <b>公众号封面图</b>
     <img id="cover-preview" class="thumbnail" alt="公众号封面预览" ${preview ? `src="${esc(preview)}"` : "hidden"}>
     <small id="cover-hint">${stored ? "已添加封面" : "请选择 10 MB 以内的 JPG 或 PNG 图片。"}</small>
-    ${locked ? "" : `<input id="cover-file" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
-      <div class="actions">${button("choose-cover", stored ? "更换封面图" : "选择封面图", "plus")}</div>`}
+    <input id="cover-file" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
+    <div class="actions">${button("choose-cover", stored ? "更换封面图" : "选择封面图", "plus")}</div>
   </div>`;
 }
 
@@ -86,20 +77,20 @@ const savedPhotos = (draft) => draft.mediaPaths.map(path => ({
   path, name: path.split("/").pop(), preview: outputImageURL(path),
 }));
 
-function imageItems(images, locked) {
+function imageItems(images) {
   return images.map((image, index) => `<div class="draft-image">
     ${image.preview ? `<img src="${esc(image.preview)}" alt="配图 ${index + 1}">` : `<small>${esc(image.name)}</small>`}
-    ${locked ? "" : button("remove-image", "移除第 " + (index + 1) + " 张图片", "close", "icon-only", String(index))}
+    ${button("remove-image", "移除第 " + (index + 1) + " 张图片", "close", "icon-only", String(index))}
   </div>`).join("");
 }
 
-function imageField(draft, locked) {
+function imageField(draft) {
   return `<div class="wechat-cover">
     <b>配图</b>
-    <div id="draft-images" class="draft-images">${imageItems(savedPhotos(draft), locked)}</div>
-    ${locked ? "" : `<input id="draft-image-file" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
-      <div class="actions">${button("choose-image", "添加图片", "plus")}</div>
-      <small>支持 JPG、PNG，最多 ${maxPhotos(draft)} 张。</small>`}
+    <div id="draft-images" class="draft-images">${imageItems(savedPhotos(draft))}</div>
+    <input id="draft-image-file" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
+    <div class="actions">${button("choose-image", "添加图片", "plus")}</div>
+    <small>支持 JPG、PNG，最多 ${maxPhotos(draft)} 张。</small>
   </div>`;
 }
 
@@ -112,6 +103,30 @@ function readCover(file) {
   });
 }
 
+const draftLocked = (draft) => draft.platformReceipt?.uncertain || ["published", "publishing"].includes(draft.status);
+
+function draftPreview(draft, wechatHtml = outputImageURL(draft.renderedHtmlPath)) {
+  const wechat = draft.platform === "wechat_oa";
+  const images = savedPhotos(draft).map((photo, index) => ({
+    preview: photo.preview,
+    alt: wechat && index === 0 ? "公众号封面" : "配图 " + (index + 1),
+  }));
+  const body = wechat && wechatHtml
+    ? `<iframe title="公众号正文排版" sandbox src="${esc(wechatHtml)}"></iframe>`
+    : wechat || draft.contentType === "article"
+      ? `<div class="markdown">${renderMarkdown(draft.body)}</div>`
+      : draft.contentType === "thread"
+        ? draft.body.split(/\n\s*---\s*\n/g).map(part => `<div class="review draft-thread-post">${esc(part.trim())}</div>`).join("")
+        : `<div class="review">${esc(draft.body)}</div>`;
+  return `<article class="draft-preview${wechat ? " wechat-review" : ""}">
+    ${draft.title ? `<h1>${esc(draft.title)}</h1>` : ""}
+    ${draft.summary ? `<p>${esc(draft.summary)}</p>` : ""}
+    ${previewGallery(images)}
+    ${body}
+    ${draft.tags.length ? `<p>${esc(draft.tags.map(tag => "#" + tag).join(" "))}</p>` : ""}
+  </article>`;
+}
+
 export function draftScreen(state) {
   const { draft: d, platform, data } = state;
   if (!d) {
@@ -121,7 +136,7 @@ export function draftScreen(state) {
       ${
         drafts
           .map(
-            (item) => `<div class="draft-list-row"><button class="entry" data-action="draft" data-id="${item.id}">
+            (item) => `<div class="draft-list-row"><button class="entry" data-action="inspect" data-id="${esc(item.id)}">
         ${icon(item.platform)}<span class="grow"><b class="clip">${esc(item.title || item.body.split("\n")[0] || "无标题")}</b>
         <small>${platforms[item.platform]} · ${new Date(item.updatedAt).toLocaleDateString("zh-CN")}</small></span>
         <small>${status(item)}</small>${icon("next")}</button>${button("remove", "删除稿件", "trash", "icon-only", item.id)}</div>`,
@@ -131,13 +146,11 @@ export function draftScreen(state) {
       }
       </section>`;
   }
-  const x = d.platform === "x",
-    wx = d.platform === "wechat_oa";
+  const wx = d.platform === "wechat_oa";
   const batch = data.desk?.batches.find(b=>b.drafts.includes(d.id));
-  const locked = d.platformReceipt?.uncertain || ["published", "publishing"].includes(d.status);
+  const locked = draftLocked(d);
   const publication = d.platformReceipt?.publication;
   const canSubmitWechat = wx && d.platformReceipt?.mode === "wechat_mcp_draft" && !publication;
-  const themeOptions = Object.fromEntries(data.wechatThemes.map((t) => [t, t]));
   const xhsMcp = d.platformReceipt?.mode === "xhs_mcp";
   const publishedUrl = d.publishedUrl || (xhsMcp && d.platformReceipt.uncertain
     ? "https://creator.xiaohongshu.com/new/note-manager" : "");
@@ -150,20 +163,7 @@ export function draftScreen(state) {
       ${locked ? link : ""}${button("remove", "删除稿件", "trash", "icon-only", d.id)}</header>
     ${d.errorMessage ? `<p class="error">${esc(d.errorMessage)}</p>` : ""}
     ${batch ? `<details class="evidence"><summary>审稿提示 · ${esc(batch.pitch.angle)}</summary><p>${esc(batch.report)}</p><a target="_blank" rel="noopener noreferrer" href="${esc(batch.story.link)}">${esc(batch.story.title)} ↗</a></details>` : ""}
-    <form data-edit id="editor">
-      <fieldset ${locked ? "disabled" : ""}>
-      ${x ? tabs("format", modes, d.contentType) : ""}
-      ${input(x ? "标题（短帖仅供自己查看）" : "标题", "title", d.title, "输入标题")}
-      ${wx ? input("摘要", "summary", d.summary) : ""}
-      ${area(d.contentType === "thread" ? "正文 · 用单独一行 --- 分隔每条帖子" : "正文", "body", d.body, "从这里开始写…", 10)}
-      ${wx ? coverField(d, locked) : imageField(d, locked)}
-      <details><summary>标签</summary>
-        ${input("标签，用逗号分隔", "tags", d.tags.join(", "))}</details>
-      ${wx ? `<div class="actions">${choice("theme", themeOptions, d.theme || data.wechatThemes[0])}${button("preview", "生成排版预览")}</div>` : ""}
-      </fieldset>
-    </form>
-    ${wx && outputImageURL(d.renderedHtmlPath) ? `<iframe title="公众号预览" sandbox src="${esc(outputImageURL(d.renderedHtmlPath))}"></iframe>` : ""}
-    ${(wx ? d.mediaPaths.slice(1) : []).map(outputImageURL).filter(Boolean).map(src => `<img class="thumbnail" alt="配图" src="${esc(src)}">`).join("")}
+    ${draftPreview(d)}
     ${checks(d.qualityReport)}
     ${publication?.text ? `<p>${esc(publication.text)}</p>` : ""}
     ${d.platformReceipt?.mode === "wechat_mcp_draft" && d.platformReceipt.verified === false
@@ -172,72 +172,95 @@ export function draftScreen(state) {
       ${canSubmitWechat ? button("wechat-submit", "提交公众号发布", "next", "primary")
           : button("wechat-publication", "查询发布状态", "refresh")}
     </footer>` : ""}
-    ${locked ? "" : `<footer class="sticky">${button("save-draft", "保存并检查")}${button("revise-with-agent", "与 Agent 修改", "compose")}${button("review", wx ? "送入公众号草稿箱" : "发布前确认", "next", "primary")}</footer>`}
+    ${locked ? "" : `<form id="draft-revision" class="draft-revision">
+      <textarea name="instruction" rows="2" required aria-label="修改指令" placeholder="告诉 Agent 想怎么改这份稿件…"></textarea>
+      <footer>
+        ${button("review", "发布前确认", "next")}
+        <button type="submit" class="primary" title="Enter 发送，Shift+Enter 换行">${icon("send")}发送修改指令</button>
+      </footer>
+    </form>`}
     </section>`;
 }
 
-export function draftActions({ state, render, navigate, refresh, openCreation }) {
+export function draftActions({ state, render, navigate, refresh }) {
   let pendingGrokPrompt = "";
-  let saving = false;
   const photoEdits = new WeakMap();
-  const photos = (draft) => photoEdits.get(draft) ?? savedPhotos(draft);
-  const showPhotos = (draft, items) => {
-    photoEdits.set(draft, items);
-    state.dirty = true;
-    $("draft-images").innerHTML = imageItems(items, false);
+  const photos = (editor) => photoEdits.get(editor) ?? savedPhotos(state.draft);
+  const showPhotos = (editor, items) => {
+    photoEdits.set(editor, items);
+    $("draft-images").innerHTML = imageItems(items);
   };
-  async function save() {
-    if (saving) return;
-    saving = true;
-    try {
-      return await saveEditor();
-    } finally {
-      saving = false;
+  const manualEdit = button("edit-before-publish", "手动编辑", "edit");
+  const previewModal = (...args) => {
+    modal(...args);
+    bindPreviewGalleries($("dialog"));
+  };
+  const previewOnly = (draft, message, action = "") => previewModal("发布前确认 · " + platforms[draft.platform],
+    draftPreview(draft) + checks(draft.qualityReport) + `<p>${esc(message)}</p><div class="actions">${manualEdit}${action}</div>`);
+
+  function editBeforePublish() {
+    const draft = state.draft;
+    if (!draft || draftLocked(draft) || !$("dialog").open) return;
+    const x = draft.platform === "x";
+    const wx = draft.platform === "wechat_oa";
+    const format = x ? `<label>稿件类型<select name="contentType">
+      ${Object.entries(modes).map(([id, label]) => `<option value="${id}" ${draft.contentType === id ? "selected" : ""}>${label}</option>`).join("")}
+      </select></label>` : "";
+    modal("发布前确认 · 手动编辑", `<fieldset id="publish-editor">
+      ${format}
+      ${input(x ? "标题（短帖仅供自己查看）" : "标题", "title", draft.title, "输入标题")}
+      ${wx ? input("摘要", "summary", draft.summary) : ""}
+      ${area(x ? "正文（串文用单独一行 --- 分隔）" : "正文", "body", draft.body, "从这里开始写…", 8)}
+      ${wx ? coverField(draft) : imageField(draft)}
+      ${input("标签，用逗号分隔", "tags", draft.tags.join(", "))}
+      ${wx ? choice("theme", Object.fromEntries(state.data.wechatThemes.map(theme => [theme, theme])),
+        draft.theme || state.data.wechatThemes[0]) : ""}
+      </fieldset>`, "保存并重新预览", async (values, form) => {
+      const editor = form.querySelector("#publish-editor");
+      const payload = {
+        ...values,
+        revision: draft.updatedAt,
+        tags: values.tags.split(/[,，]/).map(tag => tag.trim().replace(/^#/, "")).filter(Boolean),
+      };
+      if (!payload.body.trim()) throw Error("请先输入正文。");
+      if (wx) {
+        const cover = editor.querySelector("#cover-file").files[0];
+        if (cover) payload.coverImage = await readCover(cover);
+      } else {
+        const items = photos(editor);
+        payload.mediaPaths = items.flatMap(item => item.path ? [item.path] : []);
+        const images = items.flatMap(item => item.data ? [item.data] : []);
+        if (images.length) payload.images = images;
+      }
+      const { draft: updated } = await api("drafts/" + draft.id, "PATCH", payload);
+      state.data.drafts = state.data.drafts.map(item => item.id === draft.id ? updated : item);
+      if (state.draft?.id !== draft.id) return;
+      state.draft = updated;
+      render();
+      if (form.isConnected && $("dialog").open) await review(updated);
+    });
+  }
+
+  async function review(draft = state.draft) {
+    if (!draft || draftLocked(draft)) return;
+    if (draft.platform === "wechat_oa" && !draft.mediaPaths[0]) {
+      return previewOnly(draft, "送入公众号草稿箱前需要一张封面图。");
     }
-  }
-
-  async function saveEditor() {
-    if (!$("editor")) return state.draft;
-    const data = Object.fromEntries(new FormData($("editor")));
-    const d = state.draft;
-    const payload = {
-      ...data,
-      contentType: d.contentType,
-      tags: data.tags
-        .split(/[,，]/)
-        .map((t) => t.trim().replace(/^#/, ""))
-        .filter(Boolean),
-      mediaPaths: d.platform === "wechat_oa" ? d.mediaPaths : photos(d).flatMap(item => item.path ? [item.path] : []),
-    };
-    const images = photos(d).flatMap(item => item.data ? [item.data] : []);
-    if (images.length) payload.images = images;
-    const selected = $("cover-file")?.files[0];
-    if (selected) payload.coverImage = await readCover(selected);
-    if (state.draft !== d) return;
-    const result = await api("drafts/" + d.id, "PATCH", payload);
-    if (state.draft !== d) return;
-    state.draft = result.draft;
-    state.data.drafts = state.data.drafts.map((item) => (item.id === d.id ? result.draft : item));
-    render();
-    return result.draft;
-  }
-
-  async function review() {
-    const draft = await save();
-    if (!draft) return;
-    if (draft.platform === "wechat_oa" && !draft.mediaPaths[0]) return notify("请先选择一张公众号封面图。");
-    if (draft.platform !== "xiaohongshu" && !draft.qualityReport?.passed) return notify("请先处理检查中列出的问题。");
+    if (draft.platform !== "xiaohongshu" && !draft.qualityReport?.passed) {
+      return previewOnly(draft, "请处理质检问题后再发布。");
+    }
     const destination = platforms[draft.platform];
     const target = { confirmed: true, revision: draft.updatedAt };
 
     if (draft.platform === "x") {
       if (draft.mediaPaths.length || draft.contentType === "article")
-        return notify("目前可发送纯文字短帖和串文。长文与配图已存为草稿。");
+        return previewOnly(draft, "目前支持发布纯文字短帖和串文。");
       notify("正在检查 X 发布工具…");
-      const status = await api("personas/" + draft.personaId + "/platforms/x/status");
+      const status = await api("personas/" + draft.personaId + "/platforms/x/status").catch(() => null);
       if (state.draft !== draft) return;
-      if (!status.handle) return modal("设置目标 X 账号", "<p>请先在平台账号填写目标 X 用户名。</p>",
-        "前往平台账号", () => navigate("accounts"));
+      if (!status) return previewOnly(draft, "暂时无法检查 X 发布工具，请稍后重试。");
+      if (!status.handle) return previewOnly(draft, "请先在平台账号填写目标 X 用户名。",
+        button("publish-accounts", "前往平台账号", "next"));
       const cliReady = draft.contentType === "thread" ? status.cliX?.thread : status.cliX?.ready;
       target.handle = status.handle;
       target.route = "cursor_cli";
@@ -250,8 +273,8 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
       pendingGrokPrompt = prompt;
       const controls = `<div class="actions">${button("open-grok", "交给 Grok Bot", "next", "primary")}
         ${button("copy-grok", "复制完整指令")}</div>`;
-      modal("X · @" + status.handle, `<p>打开本机 Grok Bot 并复制指令。请在 Bot 中核对账号和正文后确认发送。</p>
-        <div class="review">${esc(draft.body)}</div>${controls}
+      previewModal("X · @" + status.handle, `<p>打开本机 Grok Bot 并复制指令。请在 Bot 中核对账号和正文后确认发送。</p>
+        ${draftPreview(draft)}${controls}${manualEdit}
         <small>${esc(status.cliX?.note || "")}</small>`,
         cliReady ? "通过 Cursor CLI 发布" : "", async () => {
           await post("drafts/" + draft.id + "/publish", target);
@@ -266,27 +289,23 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
     }
     if (draft.platform === "wechat_oa") {
       if (!state.data.wechatAccount?.configured) {
-        return modal("连接公众号", "<p>请先在「平台账号」设置公众号的 AppID 和 AppSecret。</p>",
-          "前往平台账号", () => navigate("accounts"));
+        return previewOnly(draft, "请先连接目标公众号。",
+          button("publish-accounts", "前往平台账号", "next"));
       }
       const id = draft.id;
       const preview = await post("drafts/" + id + "/render-wechat-html", {
         revision: draft.updatedAt,
         snapshot: true,
-      });
-      if (state.draft !== draft || state.dirty) return;
+      }).catch(error => ({ error: error.message }));
+      if (state.draft !== draft) return;
+      if (preview.error) return previewOnly(draft, preview.error);
       state.draft = preview.draft;
-      const cover = outputImageURL(draft.mediaPaths[0]);
-      modal("预览公众号稿件", `<article class="wechat-review">
-        ${cover ? `<img alt="公众号封面" src="${esc(cover)}">` : ""}
-        <h2>${esc(draft.title)}</h2>
-        ${draft.summary ? `<p>${esc(draft.summary)}</p>` : ""}
-        <iframe title="公众号正文排版" sandbox src="${esc(preview.relativeUrl)}"></iframe>
-      </article>`, "确认送入草稿箱", async () => {
+      previewModal("预览公众号稿件", draftPreview(preview.draft, preview.relativeUrl) + manualEdit,
+        "确认送入草稿箱", async (_, form) => {
         try {
           await post("drafts/" + id + "/publish", { confirmed: true, revision: preview.draft.updatedAt });
         } catch (error) {
-          const submit = $("dialog").querySelector("footer .primary");
+          const submit = form.querySelector("footer .primary");
           if (submit) submit.hidden = true;
           throw error;
         } finally {
@@ -313,7 +332,7 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
         destination + "发布预览",
         `<div class="xhs-publish">
           <article class="xhs-note" aria-label="小红书笔记预览">
-            <div id="xhs-gallery">${xhsStageHtml(xhsImages, xhsIndex)}</div>
+            <div id="xhs-gallery">${imageGallery(xhsImages, xhsIndex)}</div>
             <div class="xhs-note-body">
               <h3 class="xhs-note-title${draft.title ? "" : " placeholder"}" data-xhs-preview="title">${esc(draft.title || "填写标题会有更多赞哦～")}</h3>
               <p class="xhs-note-text${draft.body ? "" : " placeholder"}" data-xhs-preview="body">${esc(draft.body || "输入正文描述，真诚有价值的分享予人温暖")}</p>
@@ -351,6 +370,7 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
           try {
             setProgress("正在保存稿件修改…");
             const payload = {
+              revision: xhsDraft.updatedAt,
               title: String(values.title ?? ""),
               body: String(values.body ?? ""),
               mediaPaths: xhsImages.flatMap((image) => image.path ? [image.path] : []),
@@ -410,8 +430,9 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
       const titleInput = form.querySelector('[name="title"]');
       const bodyInput = form.querySelector('[name="body"]');
       const errorBox = form.querySelector(".error");
+      const gallery = form.querySelector("#xhs-gallery");
       const syncImages = () => {
-        form.querySelector("#xhs-gallery").innerHTML = xhsStageHtml(xhsImages, xhsIndex);
+        gallery.innerHTML = imageGallery(xhsImages, xhsIndex);
         form.querySelector("#xhs-thumbs").innerHTML = xhsThumbsHtml(xhsImages, xhsIndex);
         const count = form.querySelector("#xhs-image-count");
         if (count) count.textContent = `${xhsImages.length}/9`;
@@ -437,6 +458,10 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
       };
       syncPreview();
       syncImages();
+      bindImageGallery(gallery, offset => {
+        xhsIndex = (xhsIndex + offset + xhsImages.length) % xhsImages.length;
+        syncImages();
+      });
       form.addEventListener("input", (event) => {
         if (event.target === titleInput || event.target === bodyInput) syncPreview();
       });
@@ -447,14 +472,6 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
         }
       });
       form.addEventListener("click", (event) => {
-        const nav = event.target.closest("[data-xhs-nav]");
-        if (nav) {
-          if (xhsImages.length) {
-            xhsIndex = (xhsIndex + Number(nav.dataset.xhsNav) + xhsImages.length) % xhsImages.length;
-            syncImages();
-          }
-          return;
-        }
         const select = event.target.closest("[data-xhs-select]");
         if (select) {
           xhsIndex = Number(select.dataset.xhsSelect);
@@ -516,11 +533,10 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
   }
 
   return {
-    "revise-with-agent": async () => {
-      const draft = state.dirty ? await save() : state.draft;
-      if (!draft || state.draft?.id !== draft.id) return;
-      const { chat } = await post("drafts/" + draft.id + "/creation");
-      if (state.draft?.id === draft.id) await openCreation(chat);
+    "edit-before-publish": editBeforePublish,
+    "publish-accounts": () => {
+      $("dialog").close();
+      navigate("accounts", { draft: null, reviewOpen: false });
     },
     "wechat-submit": () => {
       const draft = state.draft;
@@ -558,17 +574,9 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
         },
       ),
     filter: (platform) => navigate("drafts", { platform }),
-    draft: (id) => navigate("drafts", { draft: { ...state.data.drafts.find((d) => d.id === id) }, reviewOpen: true }),
     library: () => navigate("drafts", { draft: null, reviewOpen: false }),
-    format: (id, el) => {
-      state.draft.contentType = id;
-      state.dirty = true;
-      el.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("selected", b === el));
-      $("editor").elements.body.previousSibling.textContent =
-        id === "thread" ? "正文 · 用单独一行 --- 分隔每条帖子" : "正文";
-    },
     copy: async () => {
-      await navigator.clipboard.writeText($("editor").elements.body.value);
+      await navigator.clipboard.writeText(state.draft.body);
       notify("已复制正文");
     },
     remove: (id) =>
@@ -576,7 +584,6 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
         await api("drafts/" + id, "DELETE");
         if (state.draft?.id === id) {
           state.draft = null;
-          state.dirty = false;
         }
         await refresh();
         render();
@@ -584,28 +591,31 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
     "choose-image": () => {
       const picker = $("draft-image-file");
       const draft = state.draft;
-      if (photos(draft).length >= maxPhotos(draft)) return notify("配图已达上限，请先移除一张。");
+      const editor = $("publish-editor");
+      if (photos(editor).length >= maxPhotos(draft)) return notify("配图已达上限，请先移除一张。");
       picker.onchange = async () => {
         const file = picker.files[0];
         if (!file) return;
         picker.value = "";
         try {
-          const pendingSize = photos(draft).reduce((total, item) => total + (item.size || 0), 0);
+          const pendingSize = photos(editor).reduce((total, item) => total + (item.size || 0), 0);
           if (!["image/png", "image/jpeg"].includes(file.type) || file.size + pendingSize > 10 * 1024 * 1024) {
             throw Error("请选择 JPG 或 PNG，单次添加的图片总大小不能超过 10 MB。");
           }
           const data = await readCover(file);
-          if (state.draft !== draft || !picker.isConnected) return;
-          if (photos(draft).length >= maxPhotos(draft)) return notify("配图已达上限，请先移除一张。");
-          showPhotos(draft, [...photos(draft), { name: file.name, data, preview: data, size: file.size }]);
+          if (state.draft !== draft || !picker.isConnected || !$("dialog").open) return;
+          if (photos(editor).length >= maxPhotos(draft)) return notify("配图已达上限，请先移除一张。");
+          showPhotos(editor, [...photos(editor), { name: file.name, data, preview: data, size: file.size }]);
         } catch (error) {
           notify(error.message);
         }
       };
       picker.click();
     },
-    "remove-image": (index) => showPhotos(state.draft,
-      photos(state.draft).filter((_, i) => i !== Number(index))),
+    "remove-image": (index) => {
+      const editor = $("publish-editor");
+      showPhotos(editor, photos(editor).filter((_, i) => i !== Number(index)));
+    },
     "choose-cover": () => {
       const picker = $("cover-file");
       picker.onchange = async () => {
@@ -621,7 +631,7 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
           if (picker.files[0] !== selected || !picker.isConnected) return;
           preview.src = url;
           preview.hidden = false;
-          hint.textContent = selected.name + " · 保存或送入草稿箱时会附上这张图";
+          hint.textContent = selected.name + " · 保存修改时会附上这张图";
         } catch (error) {
           picker.value = "";
           preview.src = outputImageURL(state.draft.mediaPaths[0]);
@@ -631,18 +641,13 @@ export function draftActions({ state, render, navigate, refresh, openCreation })
       };
       picker.click();
     },
-    "save-draft": async () => {
-      if (await save()) notify("稿件已保存");
-    },
-    preview: async () => {
-      const d = await save();
-      if (!d) return;
-      const result = await post("drafts/" + d.id + "/render-wechat-html", { theme: d.theme });
-      if (state.draft === d) {
-        state.draft = result.draft;
-        render();
+    review: async (id) => {
+      if (id) {
+        const { draft } = await api("drafts/" + id);
+        if (draft.personaId !== state.account) return;
+        navigate("drafts", { draft, reviewOpen: false });
       }
+      await review();
     },
-    review,
   };
 }

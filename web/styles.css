@@ -23,8 +23,7 @@ h1, h2 {
   font-family: var(--font-display);
   font-weight: var(--font-weight-semibold);
 }
-h1 { font-size: var(--text-heading); line-height: var(--leading-heading); }
-h2 { font-size: var(--text-body); line-height: var(--leading-body); }
+h1, h2 { font-size: var(--text-body); line-height: var(--leading-body); }
 b, strong { font-size: inherit; }
 p, small {
   margin: 0;
@@ -258,9 +257,10 @@ main {
 #palette-list small { margin-left: auto; color: var(--color-hollow); }
 
 /* Writing */
-.write { height: 100%; display: flex; flex-direction: column; }
+.write { height: 100%; display: flex; flex-direction: column; position: relative; }
 .start { justify-content: center; padding-bottom: 10vh; }
 .welcome { justify-content: center; margin-bottom: 16px; }
+.welcome h1 { font-size: var(--text-heading); line-height: var(--leading-heading); }
 #compose {
   border: var(--line);
   border-radius: var(--radius-2xl);
@@ -284,7 +284,6 @@ main {
   padding: 4px 6px;
   max-width: min(60%, 280px);
   flex-shrink: 1;
-  font-size: 12px;
 }
 .compose-model-name { flex: 0 1 auto; min-width: 0; }
 .compose-thinking { flex: none; white-space: nowrap; }
@@ -347,21 +346,27 @@ main {
 }
 .creation-brief span { flex: 1; min-width: 0; }
 .creation-brief small { margin: 0; }
-.creation-preview { display: grid; gap: 12px; margin-top: 16px; }
+.creation-preview { display: grid; gap: var(--spacing-8); margin-top: var(--spacing-12); white-space: normal; }
 .creation-proposal {
   display: grid;
-  gap: 8px;
-  padding: 12px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-10);
+  padding: var(--spacing-12);
   border: var(--line);
   border-radius: var(--radius-cards);
   background: var(--surface-elevated-panel);
 }
-.creation-proposal summary { padding: 0; display: flex; align-items: center; gap: 6px; }
+.creation-proposal:not(:has(.creation-cover)) { grid-template-columns: minmax(0, 1fr) auto; }
+.creation-cover { width: 48px; height: 60px; object-fit: cover; border-radius: var(--radius); }
 .creation-proposal h3 { margin: 0; font: var(--body); font-weight: var(--font-weight-semibold); }
-.creation-proposal .review { padding-top: 8px; border-top: var(--line); }
-.creation-issue { color: var(--muted); }
+.creation-excerpt h3, .creation-excerpt small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.creation-excerpt p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+dialog:has(.proposal-detail) { width: min(var(--page-max-width), 92vw); }
+.proposal-detail { display: grid; gap: var(--spacing-12); }
+.latest-message { align-self: center; margin: var(--spacing-6) 0; border: var(--line); background: var(--paper); }
 .shortcuts { margin-top: 12px; color: var(--muted); justify-content: center; gap: 8px; }
-.messages { flex: 1; overflow: auto; padding: 20px 0 12px; }
+.messages { flex: 1; min-height: 0; overflow: auto; padding: 20px 0 12px; }
 .messages, .thinking-content { scrollbar-width: thin; scrollbar-color: var(--color-edge-gray) transparent; }
 .message, .review { white-space: pre-wrap; overflow-wrap: anywhere; }
 .message { margin-bottom: 20px; font: var(--body); }
@@ -372,13 +377,13 @@ main {
 .markdown p { margin: 0 0 12px; font: var(--body); color: var(--ink); }
 .markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 {
   margin: 20px 0 8px;
-  font-family: var(--font-display);
-  line-height: var(--leading-heading);
+  font: var(--body);
+  font-weight: var(--font-weight-semibold);
 }
-.markdown h1 { font-size: var(--text-heading); }
-.markdown h2 { font-size: 18px; }
-.markdown h3 { font-size: var(--text-body); }
-.markdown h4, .markdown h5, .markdown h6 { font-size: var(--text-caption); }
+.markdown h4, .markdown h5, .markdown h6 {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
 .markdown blockquote {
   margin: 10px 0;
   padding: 8px 12px;
@@ -555,7 +560,7 @@ main {
   gap: 10px;
 }
 .empty svg { height: 20px; width: 20px; }
-fieldset, form[data-edit], label, .dialog-body, details[open] {
+fieldset, label, .dialog-body, details[open] {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -570,14 +575,21 @@ input, textarea, .choice {
 textarea { resize: vertical; font: var(--body); display: block; }
 ::placeholder { color: var(--color-hollow); opacity: 1; }
 .choice { justify-content: space-between; }
-#editor textarea[name="body"] { min-height: 220px; }
-.sticky {
-  padding: 10px 0;
+.draft-preview { display: grid; gap: var(--spacing-12); }
+.draft-thread-post + .draft-thread-post { border-top: var(--line); padding-top: var(--spacing-12); }
+.draft-revision {
+  display: grid;
+  gap: var(--spacing-8);
+}
+.draft-revision, .sticky {
+  padding: var(--spacing-10) 0;
   background: var(--paper);
   border-top: var(--line);
   position: sticky;
   bottom: 0;
 }
+.draft-revision footer { justify-content: flex-end; }
+#publish-editor select { padding: 8px 10px; background: var(--mist); }
 .check small { margin-top: 4px; }
 iframe { width: 100%; height: 420px; border: var(--line); background: var(--surface-elevated-panel); }
 .thumbnail { width: 160px; border-radius: var(--radius); }
@@ -805,7 +817,7 @@ dialog footer { justify-content: flex-end; border-top: var(--line); }
 dialog:has(.wechat-review) { width: min(760px, 92%); }
 .wechat-review { display: grid; gap: 12px; }
 .wechat-review h2 { font-size: var(--text-heading); }
-.wechat-review img, .review-cards img {
+.review-cards img {
   display: block;
   max-width: 100%;
   max-height: 200px;
@@ -831,20 +843,22 @@ dialog:has(.xhs-publish) { width: min(880px, 94%); }
 .xhs-gallery { display: grid; }
 .xhs-stage {
   position: relative;
-  width: min(100%, 300px);
+  width: min(100%, 300px, 42vh);
   aspect-ratio: 3 / 4;
   margin-inline: auto;
   display: grid;
   place-items: center;
   overflow: hidden;
+  touch-action: pan-y;
   border-radius: var(--radius);
   background: var(--mist);
 }
 .xhs-stage img {
-  display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 .xhs-missing {
   padding: var(--spacing-12);

@@ -134,7 +134,7 @@ export function threadScreen({ data, threadAt }) {
 
 export function reviewPane(state) {
   const { data, draft, leadId, leadFromPick, topicId, feedSource, view } = state;
-  if (draft && ["drafts", "thread"].includes(view)) {
+  if (draft && view === "thread") {
     const wx = draft.platform === "wechat_oa";
     const html = outputURL(draft.renderedHtmlPath);
     const cards = (draft.mediaPaths || []).map(outputURL).filter(Boolean);
@@ -145,7 +145,7 @@ export function reviewPane(state) {
         ${wx && html ? `<iframe title="公众号预览" sandbox src="${esc(html)}"></iframe>` : `<div class="review">${esc(draft.body)}</div>`}
         ${cards.length ? `<div class="review-cards">${cards.map((src) => `<img alt="图卡" src="${esc(src)}">`).join("")}</div>` : ""}
         ${draft.qualityReport ? `<div class="check"><b>${draft.qualityReport.passed ? "检查通过" : "需要修改"}</b>${(draft.qualityReport.issues || []).map((issue) => `<small>${esc(issue.message)}</small>`).join("")}</div>` : ""}
-        <div class="actions">${button("inspect", "打开稿件", "next", "", draft.id)}${draft.qualityReport?.passed && !["published", "publishing"].includes(draft.status) ? button("review", "去确认", "", "primary") : ""}</div>
+        <div class="actions">${button("inspect", "打开稿件", "next", "", draft.id)}${draft.qualityReport?.passed && !draft.platformReceipt?.uncertain && !["published", "publishing"].includes(draft.status) ? button("review", "去确认", "", "primary", draft.id) : ""}</div>
       </div>`;
   }
   if (leadId && ["desk", "topics"].includes(view)) {
@@ -417,7 +417,7 @@ export function newsroomActions({ state, navigate, render, refresh, openCreation
     pass: (id) => run("hide", { id, topicId: currentTopic()?.id }),
     inspect: async (id) => {
       const { draft } = await api("drafts/" + id);
-      if (state.account === draft.personaId) navigate("drafts", { draft, reviewOpen: true });
+      if (state.account === draft.personaId) navigate("drafts", { draft, reviewOpen: false });
     },
     "open-lead": (id) => {
       state.leadId = id;
