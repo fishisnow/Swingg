@@ -587,6 +587,10 @@ export class Newsroom {
     if (!angle || angle.length > 500) throw Error("创作方向须为 1–500 字。");
     const notes = typeof data.notes === "string" ? data.notes.trim() : "";
     if (notes.length > 6000) throw Error("补充说明不能超过 6000 字。");
+    if (data.newWork !== true) {
+      const existing = this.db.findLeadChat(persona.id, story.id, story.url);
+      if (existing) return existing;
+    }
     const pitch = {
       id: story.id,
       value: "",
@@ -610,6 +614,17 @@ export class Newsroom {
     const batch = { story: creation.story, pitch: creation.pitch, drafts: draftIds, report, at, chatId };
     desk.batches = [batch, ...desk.batches.filter(item => item.chatId !== chatId)].slice(0, 40);
     this.db.saveNewsroom(personaId, desk);
+  }
+
+  removeCreationHistory(personaId: string, selection: { chatId: string } | { at: number }): boolean {
+    const desk = this.read(personaId);
+    const remaining = desk.batches.filter(batch => !("chatId" in selection
+      ? batch.chatId === selection.chatId
+      : !batch.chatId && batch.at === selection.at));
+    if (remaining.length === desk.batches.length) return false;
+    desk.batches = remaining;
+    this.db.saveNewsroom(personaId, desk);
+    return true;
   }
 
   private async generateSelection(

@@ -1,6 +1,6 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
 import { createSocialAgent } from "../agent/create-social-agent.js";
-import type { AppConfig } from "../config.js";
+import { writingTurnTimeoutMs, type AppConfig } from "../config.js";
 import { createTavilyTool } from "../integrations/tavily.js";
 import { createWebFetchTool } from "../integrations/web-fetch.js";
 import { creationTools, loadCreationRules, type CreationSession } from "../social/creation.js";
@@ -28,7 +28,8 @@ export async function createSwinggChatAgent(
   const tavily = createTavilyTool(database, config);
   const webFetch = createWebFetchTool(config);
   const agent: Agent = await createSocialAgent(config, {
-    ...(creation ? { maxTurns: 12 } : {}),
+    modelTimeoutMs: writingTurnTimeoutMs,
+    ...(creation ? { maxTurns: 60 } : {}),
     tools: creation ? [
       ...socialTools.filter(tool => ["read_skill", "list_available_skills", "check_content_quality"].includes(tool.name)),
       tavily,

@@ -4,6 +4,7 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import { clampThinkingLevel, createProvider, envApiKeyAuth, getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import { fetch as undiciFetch, getGlobalDispatcher } from "undici";
 import type { AgentTool, FinishTurn } from "@earendil-works/pi-agent-core";
 import type { AppConfig, ThinkingLevel } from "../config.js";
 import { systemPromptPath } from "../project-paths.js";
@@ -15,6 +16,7 @@ export interface SocialAgentOptions {
   systemPromptAppend?: string;
   finishTurn?: FinishTurn;
   maxTurns?: number;
+  modelTimeoutMs?: number;
 }
 
 export interface ModelCapabilities {
@@ -110,6 +112,16 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
       return undefined;
     };
 
+  const timeoutMs = options.modelTimeoutMs;
+  const openAITransport = timeoutMs !== undefined && model.api === "openai-completions"
+    ? getGlobalDispatcher().compose(dispatch => (request, handler) =>
+      dispatch({ ...request, headersTimeout: timeoutMs, bodyTimeout: timeoutMs }, handler))
+    : undefined;
+  const fetch = openAITransport
+    ? ((input: Parameters<typeof undiciFetch>[0], init?: Parameters<typeof undiciFetch>[1]) =>
+      undiciFetch(input, { ...init, dispatcher: openAITransport })) as unknown as typeof globalThis.fetch
+    : undefined;
+
   return new Agent({
     initialState: {
       systemPrompt,
@@ -117,7 +129,13 @@ export async function createSocialAgent(config: AppConfig, options: SocialAgentO
       thinkingLevel,
       tools,
     },
-    streamFn: models.streamSimple.bind(models),
+    streamFn: timeoutMs === undefined
+      ? models.streamSimple.bind(models)
+      : (selectedModel, context, streamOptions) => models.streamSimple(selectedModel, context, {
+        timeoutMs,
+        ...(fetch ? { fetch } : {}),
+        ...streamOptions,
+      }),
     sessionId: randomUUID(),
     toolExecution: "parallel",
     ...(finishTurn ? { finishTurn } : {}),

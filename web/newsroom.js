@@ -361,7 +361,7 @@ export function newsroomActions({ state, navigate, render, refresh, openCreation
       }
     } catch {}
   }, 5000);
-  function openDraft(id, fromPick = false) {
+  async function openDraft(id, fromPick = false, newWork = false) {
     const d = get();
     const topic = currentTopic();
     const scope = topic || d;
@@ -370,8 +370,23 @@ export function newsroomActions({ state, navigate, render, refresh, openCreation
     const s = fromPick ? t?.story : feedStories(scope, source).find((story) => story.id === id);
     const editKey = state.account + "/" + (topic?.id || "") + "/" + id;
     if (!s) throw Error("线索已更新，请重新选择");
+    if (!newWork) {
+      const { account, view } = state;
+      const query = new URLSearchParams({ personaId: account, id, url: s.url });
+      const { chat } = await api("newsroom/creation?" + query);
+      if (account !== state.account || view !== state.view || topic?.id !== currentTopic()?.id) return;
+      if (chat) {
+        modal("继续线索创作", `<p>${esc(chat.title)}</p>
+          ${button(fromPick ? "new-work-pick" : "new-work-lead", "另开创作", "plus", "", id)}`,
+          "继续创作", async () => {
+            const result = await api("chats/" + chat.id);
+            await openCreation(result.chat);
+          });
+        return;
+      }
+    }
     modal(
-      "创建选题会话",
+      "使用线索创作",
       (s.translation?.summary ? `<p lang="zh-Hans">${esc(s.translation.summary)}</p>` : "") +
       `<p>${esc(s.summary || s.title)}　${link(s)}</p>` +
         area("创作方向", "angle", edits.get(editKey)?.angle || t?.angle || s.translation?.title || s.title, "", 2) +
@@ -399,6 +414,7 @@ export function newsroomActions({ state, navigate, render, refresh, openCreation
           topicId: topic?.id,
           sourceUrl: source?.url,
           fromPick,
+          newWork,
           platforms: selected,
           angle: data.angle,
           notes: data.notes,
@@ -406,12 +422,17 @@ export function newsroomActions({ state, navigate, render, refresh, openCreation
         if (account !== state.account) return;
         edits.delete(editKey);
         $("dialog").close();
-        await openCreation(chat, "请先核实这条线索，建议合适的创作方向，并和我确认读者与内容形式。");
+        const kickoff = chat.status === "idle" && !chat.messages.length
+          ? "请先核实这条线索，建议合适的创作方向，并和我确认读者与内容形式。"
+          : undefined;
+        await openCreation(chat, kickoff);
       },
     );
   }
 
   return {
+    "new-work-lead": (id) => openDraft(id, false, true),
+    "new-work-pick": (id) => openDraft(id, true, true),
     "clear-topic-search": () => clearSearch(),
     scan: () => run("refresh"),
     pass: (id) => run("hide", { id, topicId: currentTopic()?.id }),

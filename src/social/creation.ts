@@ -3,7 +3,7 @@ import type { Agent, AgentTool } from "@earendil-works/pi-agent-core";
 import { Type, type Static } from "@sinclair/typebox";
 import { ChatSessionError } from "../chat/persistent-sessions.js";
 import type { AppConfig } from "../config.js";
-import { renderXhsCards } from "../platforms/xhs-adapter.js";
+import { renderCreationXhsCards } from "../platforms/xhs-adapter.js";
 import type { DraftContentType, DraftRecord, PlatformId, QualityReport, StoredChat, SwinggDatabase } from "../storage/database.js";
 import { readSkillContent } from "../tools/social-tools.js";
 import type { Newsroom, Pitch, Story } from "./newsroom.js";
@@ -109,6 +109,22 @@ export function creationPreviews(chat: StoredChat): CreationPreview[] {
   return [{ id: creation.previewId, proposals: creation.proposals, ...(turn === undefined ? {} : { turn }) }];
 }
 
+export function rewindCreation(chat: StoredChat, turn: number): CreationSession | null {
+  const creation = chat.creation;
+  if (!creation) return null;
+  const previews = creationPreviews(chat).filter(preview => preview.turn !== undefined && preview.turn < turn);
+  const latest = previews.at(-1);
+  const pending = latest && !latest.saved && Object.values(latest.proposals).every(proposal => {
+    const target = creation.targets[proposal.platform];
+    return target?.id === proposal.target?.id && target?.revision === proposal.target?.revision;
+  }) ? latest : undefined;
+  const { previewId: _previewId, ...base } = creation;
+  return {
+    ...base, previews, proposals: pending?.proposals ?? {},
+    ...(pending ? { previewId: pending.id } : {}),
+  };
+}
+
 export function finishCreationTurn(chat: StoredChat, agent: Agent): CreationSession | undefined {
   const turn = activeTurns.get(agent);
   activeTurns.delete(agent);
@@ -138,7 +154,11 @@ export async function loadCreationRules(creation: CreationSession): Promise<stri
     revising
       ? "这是修改已有稿件的会话。用户已经给出修改指令：先调用 get_creation_drafts 读取已存稿件和待确认候选稿。追加修改优先沿用同平台候选稿，再按要求修改，并在本轮调用 propose_platform_draft 提交完整候选稿。界面会展示候选稿，用户确认后才覆盖原稿。"
       : "第一轮先与用户确认目标读者、核心角度、素材和平台形态。新闻或时效选题如已配置 Tavily，先核查原始链接或关键词，必要时用 web_fetch 读取原文，再给推荐角度、来源和待确认的问题。即使材料齐备也要先确认方向；此轮不能生成候选稿。",
-    "之后按用户反馈推进提纲、初稿和修改，一次只问影响写作的问题。主动给建议并允许用户直接选用。小红书优先用 xhs-note-creator，按需读取 references/xiaohongshu-viral-methodology.md、references/reference-search.md 和 text-polisher 的中文规则。资讯帖交叉核查关键事实，区分正文、标签和图文卡片或分镜；长文原稿先征求确认，卡片按 xhs-note 规格。需要生成图文卡片时用 render_creation_cards，不自行写文件或声称执行了本环境没有的技能或工具。",
+    "之后按用户反馈推进提纲、初稿和修改，一次只问影响写作的问题。主动给建议并允许用户直接选用。小红书优先用 xhs-note-creator，按需读取 references/xiaohongshu-viral-methodology.md、references/reference-search.md 和 text-polisher 的中文规则。资讯帖交叉核查关键事实，区分正文、标签和图文卡片或分镜；长文原稿先征求确认，卡片按 xhs-note 规格。不自行写文件或声称执行了本环境没有的技能或工具。",
+    ...(creation.platforms.includes("xiaohongshu") ? [
+      "需要预览小红书配图时，把完整 HTML 作为 render_creation_cards 的 html 参数提交，再调用 propose_platform_draft。不要把 HTML 源码输出在聊天回复中。图卡修改需要实际调用渲染工具，只有渲染成功后才能提交新版候选稿。参考技能中的 render_xhs_cards 在此会话对应 render_creation_cards。",
+      "HTML 优先用于复杂版式、图表、表格和长文卡片。用内联 CSS、SVG 或 data: 资源，每页一个 1080×1440 的 .card，共 1–9 页。逐字引用使用可换行的版式并按段落分页，保留原文和来源。渲染若提示某页溢出，调整排版或分页后重试。",
+    ] : []),
     "追加修改时，先调用 get_creation_drafts，沿用对应平台的待确认候选稿，或在没有候选稿时使用已存稿件。需要交付版本时用 propose_platform_draft 提交完整候选稿，工具会执行质检。在对话中简要总结改动和待核实事项，完整成稿和审稿备注由界面提供预览。用户在界面确认后才入库；不得声称已保存或已发布。",
     JSON.stringify({
       story: creation.story && {
@@ -229,25 +249,31 @@ export function creationTools(config: AppConfig, creation: CreationSession, getA
     tools.push({
       name: "render_creation_cards",
       label: "渲染小红书卡片",
-      description: "渲染已和用户确认的 3–9 张小红书竖版图文卡片。渲染后再提交候选稿，卡片会随候选稿保存。",
+      description: "把完整 HTML 渲染为 1–9 张小红书 PNG 图卡，支持 CSS、表格、长文和内联 SVG。优先传 html，简单标题正文模板可传 cards。两种输入只能选一种。渲染后调用 propose_platform_draft 预览。",
       parameters: Type.Object({
-        cards: Type.Array(Type.Object({
+        html: Type.Optional(Type.String({ minLength: 1, maxLength: 200_000, description: "自包含 HTML 文档，每张图一个 1080×1440 的 .card。支持内联样式和 data: 图片，不执行脚本或读取外部资源。" })),
+        cards: Type.Optional(Type.Array(Type.Object({
           title: Type.String({ minLength: 1, maxLength: 28 }),
           text: Type.String({ minLength: 1, maxLength: 80 }),
-        }), { minItems: 3, maxItems: 9 }),
+        }), { minItems: 3, maxItems: 9 })),
       }),
       async execute(_id, rawParams) {
         const turn = editingTurn();
-        const { cards } = rawParams as { cards: Array<{ title: string; text: string }> };
-        const result = await renderXhsCards(config, { projectSlug: `creation-cards-${randomUUID()}`, html: cardHtml(cards) });
-        if (result.imagePaths.length !== cards.length) throw new Error("卡片没有完整渲染，请重试。");
-        turn.xhsImages = result.imagePaths;
+        const { html, cards } = rawParams as { html?: string; cards?: Array<{ title: string; text: string }> };
+        if ((html === undefined) === (cards === undefined) || (html !== undefined && !html.trim())) {
+          throw new Error("请提供完整 HTML 或简版 cards，两者只能传一种。");
+        }
+        const imagePaths = await renderCreationXhsCards(config, {
+          projectSlug: `creation-cards-${randomUUID()}`,
+          html: html ?? cardHtml(cards!),
+        });
+        turn.xhsImages = imagePaths;
         if (turn.proposals.xiaohongshu) {
-          const proposal = { ...turn.proposals.xiaohongshu, mediaPaths: result.imagePaths };
+          const proposal = { ...turn.proposals.xiaohongshu, mediaPaths: imagePaths };
           proposal.qualityReport = runQualityGate(proposal);
           turn.proposals.xiaohongshu = proposal;
         }
-        return asToolResult({ cardCount: result.imagePaths.length });
+        return asToolResult({ cardCount: imagePaths.length });
       },
     });
   }

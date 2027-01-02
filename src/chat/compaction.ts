@@ -73,8 +73,9 @@ export function restoreChatCompaction(agent: Agent, checkpoint: ChatCompactionSt
   runtime.learnedWindow = checkpoint?.contextWindow;
 }
 
-export async function promptChat(agent: Agent, content: string, images?: ImageContent[]): Promise<void> {
-  await agent.prompt(content, images);
+export async function promptChat(agent: Agent, content?: string, images?: ImageContent[]): Promise<void> {
+  if (content === undefined) await agent.continue();
+  else await agent.prompt(content, images);
   const runtime = runtimes.get(agent);
   const last = agent.state.messages.at(-1);
   const overflow = last?.role === "assistant" ? (last as AssistantMessage) : undefined;

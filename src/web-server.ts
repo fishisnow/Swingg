@@ -1,4 +1,5 @@
 import { Newsroom } from "./social/newsroom.js";
+import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -10,13 +11,13 @@ import { cursorCommand } from "./agent/cursor-provider.js";
 import type { CursorCommand } from "./agent/cursor-protocol.js";
 import { resolveModelCapabilities } from "./agent/create-social-agent.js";
 import { listProviderModels } from "./agent/model-catalog.js";
-import { promptChat } from "./chat/compaction.js";
+import { promptChat, restoreChatCompaction } from "./chat/compaction.js";
 import { ChatSessionError, PersistentChatSessions, userMessageImages, visibleChatMessages } from "./chat/persistent-sessions.js";
 import { createSwinggChatAgent } from "./chat/swingg-chat-agent.js";
-import { isThinkingLevel, loadConfig, thinkingLevels, type AppConfig } from "./config.js";
+import { isThinkingLevel, loadConfig, thinkingLevels, writingTurnTimeoutMs, type AppConfig } from "./config.js";
 import { configurePhoenix, probePhoenix, publicPhoenixSettings, traceAgentRun } from "./integrations/phoenix.js";
 import { tavilySearch } from "./integrations/tavily.js";
-import { beginCreationTurn, cancelCreationTurn, creationPreviews, finishCreationTurn, isEditableDraft, saveCreation } from "./social/creation.js";
+import { beginCreationTurn, rewindCreation, cancelCreationTurn, creationPreviews, finishCreationTurn, isEditableDraft, saveCreation } from "./social/creation.js";
 import { refreshMcpServerTools } from "./mcp/agent-tools.js";
 import { approveAndPublishDraft } from "./platforms/publisher.js";
 import {
@@ -53,6 +54,7 @@ import {
   type McpServerRecord,
   type McpTransportType,
   type PlatformId,
+  type StoredChat,
 } from "./storage/database.js";
 import { listAvailableSkills } from "./tools/social-tools.js";
 
@@ -118,6 +120,111 @@ export async function createSwinggApp(options: { dbPath?: string; config?: AppCo
   return { server, ctx };
 }
 
+function chatResponse(ctx: SwinggServerContext, chat: StoredChat) {
+  const { compaction: _compaction, ...record } = chat;
+  const live = ctx.sessions.liveMessages(chat.id);
+  return {
+    ...record,
+    status: ctx.sessions.isBusy(chat.id) ? "running" : chat.status,
+    messages: visibleChatMessages(live ?? chat.messages, chat.id),
+    versions: ctx.database.listChatVersions(chat.id),
+    creation: chat.creation && { ...chat.creation, previews: creationPreviews(chat) },
+  };
+}
+
+async function runChatTurn(
+  ctx: SwinggServerContext,
+  stored: StoredChat,
+  agent: Agent,
+  message: string,
+  options?: { images?: ImageContent[]; imageOnly?: boolean; resume?: boolean },
+) {
+  const chatId = stored.id;
+  const nextTitle = stored.title === "新创作会话"
+    ? options?.imageOnly ? "图片创作" : message.slice(0, 28)
+    : stored.title;
+  let promptStarted = false;
+  try {
+    beginCreationTurn(ctx.database, stored, agent);
+    ctx.database.saveChatState(chatId, { title: nextTitle, status: "running", error: null });
+    await traceAgentRun(ctx.database, agent, stored.creation
+      ? stored.creation.story ? "swingg.topic_creation" : "swingg.draft_revision"
+      : "swingg.chat", message, async () => {
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        agent.abort();
+      }, writingTurnTimeoutMs);
+      try {
+        if (ctx.sessions.wasInterrupted(chatId)) return;
+        promptStarted = true;
+        await promptChat(agent, options?.resume ? undefined : message, options?.images);
+      } finally {
+        clearTimeout(timer);
+        if (timedOut) {
+          throw new ChatSessionError(`生成超过 ${writingTurnTimeoutMs / 60_000} 分钟，已自动中止。可以发送「继续」重试。`, 504);
+        }
+      }
+      const last = agent.state.messages.slice(stored.messages.length).findLast(item => item.role === "assistant") as AssistantMessage | undefined;
+      if (!last || last.stopReason === "error" || last.stopReason === "aborted") {
+        throw new Error(last?.stopReason === "aborted" ? "生成已中断，可以继续对话。" : last?.errorMessage || "模型未返回回答。");
+      }
+    });
+    if (ctx.sessions.wasInterrupted(chatId)) throw new Error("已中断生成。");
+    const creation = finishCreationTurn(stored, agent);
+    ctx.database.inTransaction(() => {
+      ctx.database.saveChatState(chatId, {
+        title: nextTitle,
+        status: "idle",
+        error: null,
+        messages: agent.state.messages,
+      });
+      if (creation) ctx.database.saveChatCreation(chatId, creation);
+    });
+    return { status: 200, body: {
+      chatId,
+      title: nextTitle,
+      messages: visibleChatMessages(agent.state.messages, chatId),
+      creation: creation ?? (stored.creation && { ...stored.creation, previews: creationPreviews(stored) }),
+    } };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    cancelCreationTurn(agent);
+    if (ctx.sessions.wasInterrupted(chatId)) {
+      if (!promptStarted && !options?.resume) {
+        agent.state.messages.push({
+          role: "user", content: [{ type: "text", text: message }, ...(options?.images ?? [])], timestamp: Date.now(),
+        });
+      }
+      const last = agent.state.messages.at(-1);
+      if (last?.role === "assistant" && last.stopReason === "aborted") {
+        const { errorMessage: _error, ...partialReply } = last;
+        agent.state.messages[agent.state.messages.length - 1] = partialReply;
+      }
+      ctx.database.saveChatState(chatId, {
+        title: nextTitle, status: "interrupted", error: null, messages: agent.state.messages,
+      });
+      return { status: 200, body: {
+        chatId,
+        title: nextTitle,
+        status: "interrupted",
+        messages: visibleChatMessages(agent.state.messages, chatId),
+        creation: stored.creation && { ...stored.creation, previews: creationPreviews(stored) },
+      } };
+    }
+    ctx.database.saveChatState(chatId, {
+      status: "error",
+      error: msg,
+      messages: agent.state.messages,
+    });
+    return { status: error instanceof ChatSessionError ? error.statusCode : 500, body: {
+      error: msg, messages: visibleChatMessages(agent.state.messages, chatId),
+    } };
+  } finally {
+    ctx.sessions.release(chatId);
+  }
+}
+
 async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const method = req.method ?? "GET";
   if (req.headers.origin && req.headers.origin !== `http://127.0.0.1:${req.socket.localPort}`
@@ -149,16 +256,31 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
     return sendJson(res,200,await ctx.newsroom.view(persona));
   }
 
+  if (pathname === "/api/newsroom/creation" && method === "GET") {
+    const personaId = parsedUrl.searchParams.get("personaId") || "";
+    const storyId = parsedUrl.searchParams.get("id") || "";
+    const url = parsedUrl.searchParams.get("url") || "";
+    const chat = ctx.database.findLeadChat(personaId, storyId, url);
+    return sendJson(res, 200, { chat: chat ? { id: chat.id, title: chat.title } : null });
+  }
+
   if (pathname === "/api/newsroom/creation" && method === "POST") {
     const persona = ctx.database.getPersona(parsedUrl.searchParams.get("personaId") || "");
     if (!persona) return sendJson(res, 404, { error: "找不到账号组。" });
     const body = await readJsonBody(req);
     try {
-      const { compaction: _compaction, ...chat } = await ctx.newsroom.startCreation(persona, body);
-      return sendJson(res, 201, { chat });
+      const chat = await ctx.newsroom.startCreation(persona, body);
+      return sendJson(res, 200, { chat: chatResponse(ctx, chat) });
     } catch (error) {
       return sendJson(res, 400, { error: error instanceof Error ? error.message : "无法开始创作。" });
     }
+  }
+
+  const legacyBatch = /^\/api\/newsroom\/batches\/(\d+)$/.exec(pathname);
+  if (legacyBatch && method === "DELETE") {
+    const personaId = parsedUrl.searchParams.get("personaId") || "";
+    const deleted = ctx.newsroom.removeCreationHistory(personaId, { at: Number(legacyBatch[1]) });
+    return deleted ? sendJson(res, 200, { deleted }) : sendJson(res, 404, { error: "找不到工作记录。" });
   }
 
   if (pathname === "/api/integrations/tavily" && method === "GET") {
@@ -476,9 +598,9 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
         if (!isCover && uploads.length && nextMedia.length + uploads.length > maxImages) {
           throw new ChatSessionError(`最多添加 ${maxImages} 张配图。`, 400);
         }
-        const images = uploads.map(parseLocalDraftImage);
+        const images = uploads.map(upload => parseLocalDraftImage(upload));
         if (images.reduce((size, image) => size + image.bytes.length, 0) > 10 * 1024 * 1024) {
-          throw new ChatSessionError("一次添加的图片总大小不能超过 10 MB。", 413);
+          throw new ChatSessionError("待保存的新图片合计不能超过 10 MB。", 413);
         }
         if (images.length) {
           const directory = path.join(outputsDirectory, isCover ? "_wechat-covers" : "_draft-images",
@@ -670,32 +792,39 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
     if (method === "GET") {
       const chat = ctx.database.getChat(chatId);
       if (!chat) return sendJson(res, 404, { error: "会话不存在。" });
-      const live = ctx.sessions.liveMessages(chatId);
-      return sendJson(res, 200, {
-        chat: {
-          id: chat.id,
-          personaId: chat.personaId,
-          title: chat.title,
-          status: live ? "running" : chat.status,
-          error: chat.error,
-          createdAt: chat.createdAt,
-          updatedAt: chat.updatedAt,
-          messages: visibleChatMessages(live ?? chat.messages, chatId),
-          creation: chat.creation && { ...chat.creation, previews: creationPreviews(chat) },
-        },
-      });
+      return sendJson(res, 200, { chat: chatResponse(ctx, chat) });
     }
     if (method === "DELETE") {
-      const removed = ctx.sessions.delete(chatId);
-      if (!removed) return sendJson(res, 404, { error: "会话不存在。" });
+      const chat = ctx.database.getChat(chatId);
+      if (!chat) return sendJson(res, 404, { error: "会话不存在。" });
+      ctx.database.inTransaction(() => {
+        ctx.newsroom.removeCreationHistory(chat.personaId, { chatId });
+        ctx.sessions.delete(chatId);
+      });
       return sendJson(res, 200, { deleted: true });
     }
   }
 
-  const chatImageMatch = /^\/api\/chats\/([^/]+)\/images\/(\d+)\/(\d+)$/.exec(pathname);
+  const chatVersionMatch = /^\/api\/chats\/([^/]+)\/versions\/([^/]+)$/.exec(pathname);
+  if (chatVersionMatch && method === "GET") {
+    const chatId = decodeURIComponent(chatVersionMatch[1]!);
+    const id = decodeURIComponent(chatVersionMatch[2]!);
+    const version = ctx.database.getChatVersion(chatId, id);
+    if (!version) return sendJson(res, 404, { error: "历史版本不存在。" });
+    return sendJson(res, 200, {
+      messages: visibleChatMessages(version.messages, chatId, { id, turn: version.turn }),
+      previews: version.creation?.previews?.filter(preview => preview.turn === undefined || preview.turn >= version.turn) ?? [],
+    });
+  }
+
+  const chatImageMatch = /^\/api\/chats\/([^/]+)(?:\/versions\/([^/]+))?\/images\/(\d+)\/(\d+)$/.exec(pathname);
   if (chatImageMatch && method === "GET") {
-    const chat = ctx.database.getChat(decodeURIComponent(chatImageMatch[1]!));
-    const image = userMessageImages(chat?.messages[Number(chatImageMatch[2])])[Number(chatImageMatch[3])];
+    const id = decodeURIComponent(chatImageMatch[1]!);
+    const version = chatImageMatch[2];
+    const messages = version
+      ? ctx.database.getChatVersion(id, decodeURIComponent(version))?.messages
+      : ctx.database.getChat(id)?.messages;
+    const image = userMessageImages(messages?.[Number(chatImageMatch[3])])[Number(chatImageMatch[4])];
     if (!image) return sendJson(res, 404, { error: "图片不存在。" });
     res.writeHead(200, {
       "Content-Type": image.mimeType,
@@ -707,6 +836,12 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
     return;
   }
 
+  const chatInterrupt = /^\/api\/chats\/([^/]+)\/interrupt$/.exec(pathname);
+  if (chatInterrupt && method === "POST") {
+    const chatId = decodeURIComponent(chatInterrupt[1]!);
+    return sendJson(res, 200, { stopping: ctx.sessions.interrupt(chatId) });
+  }
+
   const creationSave = /^\/api\/chats\/([^/]+)\/creation\/save$/.exec(pathname);
   if (creationSave && method === "POST") {
     const chatId = decodeURIComponent(creationSave[1]!);
@@ -715,6 +850,48 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
     if (!chat) return sendJson(res, 404, { error: "会话不存在。" });
     if (ctx.sessions.isBusy(chatId)) throw new ChatSessionError("当前会话正在生成，请稍后再保存。", 409);
     return sendJson(res, 200, saveCreation(ctx.database, ctx.newsroom, chat, body.previewId));
+  }
+
+  const chatRevise = /^\/api\/chats\/([^/]+)\/messages\/(\d+)\/revise$/.exec(pathname);
+  if (chatRevise && method === "POST") {
+    const { message: input } = await readJsonBody(req);
+    const chatId = decodeURIComponent(chatRevise[1]!);
+    const source = ctx.database.getChat(chatId);
+    if (!source) throw new ChatSessionError("会话不存在。", 404);
+    if (ctx.sessions.isBusy(chatId)) throw new ChatSessionError("请等待当前回答完成后再修改消息。", 409);
+    const turn = Number(chatRevise[2]);
+    const original = source.messages[turn] as AgentMessage | undefined;
+    if (original?.role !== "user") throw new ChatSessionError("找不到可修改的用户消息。", 404);
+
+    const images = userMessageImages(original);
+    const message = typeof input === "string" && !input.trim() && images.length
+      ? "请根据图片提炼可用素材，并给出写作方向。"
+      : requiredString(input, "消息", 20_000);
+    const agent = await ctx.sessions.acquire(chatId);
+    try {
+      if (images.length && !agent.state.model.input.includes("image")) {
+        throw new ChatSessionError("当前模型只接收文字。切换到支持图片的模型后可重新提交。", 422);
+      }
+      const creation = rewindCreation(source, turn);
+      const messages: AgentMessage[] = [...(source.messages.slice(0, turn) as AgentMessage[]), {
+        role: "user", content: [{ type: "text", text: message }, ...images], timestamp: Date.now(),
+      }];
+      ctx.database.inTransaction(() => {
+        ctx.database.archiveChatVersion({
+          ...source, creation: source.creation && { ...source.creation, previews: creationPreviews(source) },
+        }, turn);
+        ctx.database.saveChatState(chatId, { messages, status: "running", error: null });
+        ctx.database.setChatCompaction(chatId, undefined);
+        if (creation) ctx.database.saveChatCreation(chatId, creation);
+      });
+      agent.state.messages = [...messages];
+      restoreChatCompaction(agent, undefined);
+      void runChatTurn(ctx, { ...source, messages, creation }, agent, message, { resume: true }).catch(error => console.error(error));
+    } catch (error) {
+      ctx.sessions.release(chatId);
+      throw error;
+    }
+    return sendJson(res, 202, { chat: chatResponse(ctx, ctx.database.getChat(chatId)!) });
   }
 
   const chatMsgMatch = /^\/api\/chats\/([^/]+)\/messages$/.exec(pathname);
@@ -730,57 +907,12 @@ async function handleRequest(ctx: SwinggServerContext, req: IncomingMessage, res
     if (!stored) return sendJson(res, 404, { error: "会话不存在。" });
 
     const agent = await ctx.sessions.acquire(chatId);
-    const nextTitle = stored.title === "新创作会话" ? (imageOnly ? "图片创作" : message.slice(0, 28)) : stored.title;
-    try {
-      if (images.length && !agent.state.model.input.includes("image")) {
-        return sendJson(res, 422, { error: "当前模型只接收文字。请在发送按钮旁切换到支持图片的模型。" });
-      }
-      beginCreationTurn(ctx.database, stored, agent);
-      ctx.database.saveChatState(chatId, { title: nextTitle, status: "running", error: null });
-      const timer = setTimeout(() => agent.abort(), 180_000);
-      try {
-        await traceAgentRun(ctx.database, agent, stored.creation
-          ? stored.creation.story ? "swingg.topic_creation" : "swingg.draft_revision"
-          : "swingg.chat", message, async () => {
-          await promptChat(agent, message, images);
-          const last = agent.state.messages.findLast(item => item.role === "assistant") as AssistantMessage | undefined;
-          if (!last || last.stopReason === "error" || last.stopReason === "aborted") {
-            throw new Error(last?.stopReason === "aborted" ? "生成已中断，可以继续对话。" : last?.errorMessage || "模型未返回回答。");
-          }
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-      const creation = finishCreationTurn(stored, agent);
-      ctx.database.inTransaction(() => {
-        ctx.database.saveChatState(chatId, {
-          title: nextTitle,
-          status: "idle",
-          error: null,
-          messages: agent.state.messages,
-        });
-        if (creation) ctx.database.saveChatCreation(chatId, creation);
-      });
-      return sendJson(res, 200, {
-        chatId,
-        title: nextTitle,
-        messages: visibleChatMessages(agent.state.messages, chatId),
-        creation: creation ?? (stored.creation && { ...stored.creation, previews: creationPreviews(stored) }),
-      });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      cancelCreationTurn(agent);
-      ctx.database.saveChatState(chatId, {
-        status: "error",
-        error: msg,
-        messages: agent.state.messages,
-      });
-      return sendJson(res, error instanceof ChatSessionError ? error.statusCode : 500, {
-        error: msg, messages: visibleChatMessages(agent.state.messages, chatId),
-      });
-    } finally {
+    if (images.length && !agent.state.model.input.includes("image")) {
       ctx.sessions.release(chatId);
+      return sendJson(res, 422, { error: "当前模型只接收文字。请在发送按钮旁切换到支持图片的模型。" });
     }
+    const result = await runChatTurn(ctx, stored, agent, message, { images, imageOnly });
+    return sendJson(res, result.status, result.body);
   }
 
   // ---------------- MCP Hub ----------------

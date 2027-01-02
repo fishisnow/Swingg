@@ -4,6 +4,7 @@ import { PersistentChatSessions, visibleChatMessages } from "../src/chat/persist
 import { loadConfig } from "../src/config.js";
 import { configurePhoenix, phoenixSettings, probePhoenix, publicPhoenixSettings } from "../src/integrations/phoenix.js";
 import { parseTavilyKeys, tavilySearch } from "../src/integrations/tavily.js";
+import * as xhsAdapter from "../src/platforms/xhs-adapter.js";
 import {
   beginCreationTurn,
   cancelCreationTurn,
@@ -110,6 +111,46 @@ describe("creation Agent session", () => {
         .toThrow("候选稿已变化");
     } finally {
       cancelCreationTurn(agent);
+      db.close();
+    }
+  });
+
+  it("attaches HTML-rendered images to the revision preview", async () => {
+    const db = new SwinggDatabase(":memory:");
+    const mediaPaths = ["/outputs/creation-cards-test/cards/card_1.png"];
+    const render = vi.spyOn(xhsAdapter, "renderCreationXhsCards").mockResolvedValue(mediaPaths);
+    try {
+      const persona = db.createPersona({ name: "Test", slug: "test" });
+      const draft = db.createDraft({
+        personaId: persona.id,
+        projectSlug: "revision-test",
+        platform: "xiaohongshu",
+        contentType: "xhs_note",
+        title: "旧标题",
+        body: "旧正文",
+      });
+      const creation: CreationSession = {
+        platforms: ["xiaohongshu"],
+        targets: { xiaohongshu: { id: draft.id, revision: draft.updatedAt } },
+        proposals: {},
+      };
+      const chat = db.createChat(persona.id, "test HTML cards", creation);
+      const agent = { state: { messages: chat.messages } } as unknown as Agent;
+      const tools = creationTools(loadConfig({}), creation, () => agent);
+      const renderCards = tools.find(tool => tool.name === "render_creation_cards")!;
+      const propose = tools.find(tool => tool.name === "propose_platform_draft")!;
+      beginCreationTurn(db, chat, agent);
+      const html = `<article class="card"><h1>设计方案</h1><pre>${"Long source quotation. ".repeat(20)}</pre></article>`;
+      await expect(renderCards.execute("empty", {})).rejects.toThrow("两者只能传一种");
+      await renderCards.execute("render", { html });
+      expect(render).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ html }));
+      await propose.execute("propose", {
+        platform: "xiaohongshu", title: "设计方案", body: "候选正文", summary: "", tags: [], evidence: "",
+      });
+      expect(finishCreationTurn(chat, agent)?.proposals.xiaohongshu?.mediaPaths).toEqual(mediaPaths);
+      expect(db.getDraft(draft.id)?.mediaPaths).toEqual([]);
+    } finally {
+      render.mockRestore();
       db.close();
     }
   });

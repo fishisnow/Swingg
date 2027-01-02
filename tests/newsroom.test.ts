@@ -194,6 +194,10 @@ it("isolates accounts, ranks and deduplicates feeds, saves only complete batches
     pitch,
     story: { id },
   });
+  expect((await desk.startCreation(p, opts)).id).toBe(chat.id);
+  const separate = await desk.startCreation(p, { ...opts, newWork: true });
+  expect(separate.id).not.toBe(chat.id);
+  expect(db.listChats(p.id)).toHaveLength(2);
   await expect(desk.startCreation(p, { ...opts, platforms: [] })).rejects.toThrow("至少选择一个平台");
   await expect(desk.startCreation(p, { ...opts, angle: "" })).rejects.toThrow("创作方向");
   await expect(desk.startCreation(p, { ...opts, id: "missing" })).rejects.toThrow("线索已更新");

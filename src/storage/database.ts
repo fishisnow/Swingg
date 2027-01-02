@@ -121,6 +121,12 @@ export interface StoredChat extends ChatRecord {
   compaction: ChatCompactionState | undefined;
 }
 
+export interface ChatVersion {
+  id: string;
+  turn: number;
+  createdAt: string;
+}
+
 export interface McpToolRecord {
   name: string;
   description: string;
@@ -283,6 +289,17 @@ export class SwinggDatabase {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS chat_versions (
+        id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+        turn INTEGER NOT NULL,
+        messages_json TEXT NOT NULL,
+        creation_json TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_chat_versions_chat ON chat_versions(chat_id, created_at);
 
       CREATE TABLE IF NOT EXISTS app_settings (
         key TEXT PRIMARY KEY,
@@ -779,6 +796,35 @@ export class SwinggDatabase {
     const messages = parseJsonArray(row.messages_json);
     const compaction = parseJsonObject(row.compaction_json) as ChatCompactionState | null;
     return { ...base, messages, compaction: compaction ?? undefined, creation: parseJsonObject(row.creation_json) as CreationSession | null };
+  }
+
+  findLeadChat(personaId: string, storyId: string, url: string): StoredChat | undefined {
+    const row = this.db.prepare(`SELECT id FROM chat_sessions
+      WHERE persona_id = ? AND json_extract(creation_json, '$.story.id') = ?
+        AND json_extract(creation_json, '$.story.url') = ?
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(personaId, storyId, url);
+    return row ? this.getChat(String(row.id)) : undefined;
+  }
+
+  archiveChatVersion(chat: StoredChat, turn: number): void {
+    this.db.prepare(`INSERT INTO chat_versions (id, chat_id, turn, messages_json, creation_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), chat.id, turn, JSON.stringify(chat.messages.slice(turn)),
+        chat.creation ? JSON.stringify(chat.creation) : null, new Date().toISOString());
+  }
+
+  listChatVersions(chatId: string): ChatVersion[] {
+    return this.db.prepare(`SELECT id, turn, created_at AS createdAt FROM chat_versions
+      WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC`).all(chatId) as unknown as ChatVersion[];
+  }
+
+  getChatVersion(chatId: string, id: string) {
+    const row = this.db.prepare(`SELECT turn, messages_json, creation_json FROM chat_versions
+      WHERE chat_id = ? AND id = ?`).get(chatId, id);
+    return row && {
+      turn: Number(row.turn),
+      messages: parseJsonArray(row.messages_json),
+      creation: parseJsonObject(row.creation_json) as CreationSession | null,
+    };
   }
 
   saveChatCreation(id: string, creation: CreationSession): void {

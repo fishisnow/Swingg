@@ -12,6 +12,7 @@ export class ChatSessionError extends Error {
 interface LoadedSession {
   agent?: Agent;
   busy: boolean;
+  interrupted?: boolean;
   stale?: boolean;
   lastUsedAt: number;
 }
@@ -34,6 +35,7 @@ export class PersistentChatSessions {
       this.loaded.set(id, session);
     }
     session.busy = true;
+    session.interrupted = false;
     try {
       if (!session.agent) {
         const agent = await this.createAgentForPersona(stored.personaId, stored);
@@ -64,6 +66,20 @@ export class PersistentChatSessions {
 
   isBusy(id: string): boolean {
     return this.loaded.get(id)?.busy ?? false;
+  }
+
+  interrupt(id: string): boolean {
+    const session = this.loaded.get(id);
+    if (!session?.busy) return false;
+    if (!session.interrupted) {
+      session.interrupted = true;
+      session.agent?.abort();
+    }
+    return true;
+  }
+
+  wasInterrupted(id: string): boolean {
+    return this.loaded.get(id)?.interrupted ?? false;
   }
 
   liveMessages(id: string): unknown[] | undefined {
@@ -113,7 +129,12 @@ export function userMessageImages(message: unknown): ImageContent[] {
     && typeof item.data === "string");
 }
 
-export function visibleChatMessages(messages: readonly unknown[], chatId: string): VisibleChatMessage[] {
+export function visibleChatMessages(
+  messages: readonly unknown[],
+  chatId: string,
+  version?: { id: string; turn: number },
+): VisibleChatMessage[] {
+  const imageBase = `/api/chats/${encodeURIComponent(chatId)}${version ? "/versions/" + encodeURIComponent(version.id) : ""}`;
   const visible: VisibleChatMessage[] = [];
   let pendingText: string[] = [];
   let pendingThinking: string[] = [];
@@ -153,14 +174,13 @@ export function visibleChatMessages(messages: readonly unknown[], chatId: string
     if (msg.role === "user") {
       flush();
       const text = extractText(msg.content);
-      const images = userMessageImages(msg).map((_, image) =>
-        `/api/chats/${encodeURIComponent(chatId)}/images/${index}/${image}`);
+      const images = userMessageImages(msg).map((_, image) => `${imageBase}/images/${index}/${image}`);
       if (!text && !images.length) continue;
       turnOpen = true;
-      turn = index;
+      turn = index + (version?.turn ?? 0);
       startedAt = ts;
       endedAt = ts;
-      visible.push({ role: "user", text, thinking: "", error: null, tools: [], durationMs: null, ...(images.length ? { images } : {}) });
+      visible.push({ role: "user", turn, text, thinking: "", error: null, tools: [], durationMs: null, ...(images.length ? { images } : {}) });
       continue;
     }
     if (!turnOpen) continue;

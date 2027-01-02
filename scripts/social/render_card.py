@@ -44,6 +44,45 @@ def _env_proxy() -> str | None:
     return None
 
 
+async def _load_isolated_html(page, html_path: Path, timeout: int) -> None:
+    # Give the document a disposable origin and fulfill it without a network request.
+    url = "https://cards.invalid/"
+    html = html_path.read_bytes()
+
+    async def serve(route):
+        if route.request.url == url and route.request.is_navigation_request() and page.url == "about:blank":
+            await route.fulfill(
+                body=html,
+                content_type="text/html; charset=utf-8",
+                headers={
+                    "Content-Security-Policy": (
+                        "sandbox; default-src 'none'; style-src 'unsafe-inline'; "
+                        "img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
+                    ),
+                    "X-DNS-Prefetch-Control": "off",
+                },
+            )
+        else:
+            await route.abort()
+
+    await page.route("**/*", serve)
+    await page.goto(url, wait_until="load", timeout=timeout)
+
+
+async def _validate_cards(elements, width: int, height: int) -> None:
+    if not 1 <= len(elements) <= 9:
+        raise ValueError(f"需要 1–9 张 .card，当前匹配 {len(elements)} 张。")
+    for index, el in enumerate(elements, 1):
+        geometry = await el.evaluate("""el => {
+            const { width, height } = el.getBoundingClientRect();
+            return { width, height, overflow: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight };
+        }""")
+        if geometry["width"] != width or geometry["height"] != height:
+            raise ValueError(f"第 {index} 张 .card 必须是 {width}×{height}px。请检查尺寸与 box-sizing。")
+        if geometry["overflow"]:
+            raise ValueError(f"第 {index} 张 .card 内容溢出，请调整排版或分页。")
+
+
 async def _render(args) -> int:
     try:
         from playwright.async_api import async_playwright
@@ -58,7 +97,7 @@ async def _render(args) -> int:
         return 2
 
     fmt = args.format
-    proxy = args.proxy or _env_proxy()
+    proxy = None if args.isolated else args.proxy or _env_proxy()
     launch_kwargs: dict = {"args": _LAUNCH_ARGS}
     if proxy:
         launch_kwargs["proxy"] = {"server": proxy}
@@ -71,21 +110,21 @@ async def _render(args) -> int:
         page = await browser.new_page(
             viewport={"width": args.width, "height": args.height},
             device_scale_factor=args.scale,
+            java_script_enabled=not args.isolated,
+            service_workers="block" if args.isolated else "allow",
         )
-        # 不用 networkidle：外部 CDN/字体可能永不 idle 导致挂起。
-        # 用 "load" + 有界超时，超时也继续（页面通常已可视），再靠 --wait 等字体。
-        try:
-            await page.goto(f"file://{html_path}", wait_until="load",
-                            timeout=args.nav_timeout)
-        except Exception as e:  # noqa: BLE001
-            print(f"WARN: 页面加载未在 {args.nav_timeout}ms 内完成（外部资源慢），继续渲染: {e}",
-                  file=sys.stderr)
+        if args.isolated:
+            await _load_isolated_html(page, html_path, args.nav_timeout)
+        else:
+            await _load_local_html(page, html_path, args.nav_timeout)
+
         # 等 web 字体 / 布局稳定
         try:
             await page.evaluate("document.fonts && document.fonts.ready")
         except Exception:  # noqa: BLE001
             pass
-        await page.wait_for_timeout(args.wait)
+        if not args.isolated:
+            await page.wait_for_timeout(args.wait)
 
         saved: list[str] = []
 
@@ -99,13 +138,23 @@ async def _render(args) -> int:
             out_dir = Path(args.out_dir or ".").resolve()
             out_dir.mkdir(parents=True, exist_ok=True)
             els = await page.query_selector_all(args.all)
-            if not els:
+            if args.isolated:
+                try:
+                    await _validate_cards(els, args.width, args.height)
+                except ValueError as error:
+                    print(f"ERROR: {error}", file=sys.stderr)
+                    await browser.close()
+                    return 2
+            elif not els:
                 print(f"ERROR: selector 未命中任何元素: {args.all}", file=sys.stderr)
                 await browser.close()
                 return 2
             for i, el in enumerate(els, 1):
                 out_path = out_dir / f"{args.prefix}_{i}.{fmt}"
-                await el.screenshot(**_shot_kwargs(str(out_path)))
+                await el.screenshot(
+                    **_shot_kwargs(str(out_path)),
+                    **({"animations": "disabled", "timeout": 5000} if args.isolated else {}),
+                )
                 saved.append(str(out_path))
         else:
             if not args.out:
@@ -122,7 +171,10 @@ async def _render(args) -> int:
                     print(f"ERROR: selector 未命中: {args.selector}", file=sys.stderr)
                     await browser.close()
                     return 2
-                await el.screenshot(**_shot_kwargs(str(out_path)))
+                await el.screenshot(
+                    **_shot_kwargs(str(out_path)),
+                    **({"animations": "disabled", "timeout": 5000} if args.isolated else {}),
+                )
             else:
                 # 无 selector 无 full-page：截 viewport 区域
                 await page.screenshot(**_shot_kwargs(str(out_path)))
@@ -135,6 +187,15 @@ async def _render(args) -> int:
         print(f"✅ {s} ({kb:.0f} KB)")
     print(f"共渲染 {len(saved)} 张")
     return 0
+
+
+async def _load_local_html(page, html_path: Path, timeout: int) -> None:
+    # 外部 CDN/字体可能永不 idle，使用 load 和有界超时。
+    try:
+        await page.goto(html_path.as_uri(), wait_until="load", timeout=timeout)
+    except Exception as error:  # noqa: BLE001
+        print(f"WARN: 页面加载未在 {timeout}ms 内完成（外部资源慢），继续渲染: {error}",
+              file=sys.stderr)
 
 
 async def _selftest() -> int:
@@ -155,7 +216,7 @@ async def _selftest() -> int:
         ns = argparse.Namespace(
             html=str(hp), out=str(op), out_dir=None, selector=".card", all=None,
             prefix="card", full_page=False, width=400, height=225, scale=2,
-            format="png", quality=90, wait=300, nav_timeout=20000, proxy=None,
+            format="png", quality=90, wait=300, nav_timeout=20000, proxy=None, isolated=False,
         )
         rc = await _render(ns)
         if rc == 0 and op.is_file() and op.stat().st_size > 0:
@@ -182,6 +243,7 @@ def main() -> int:
     ap.add_argument("--wait", type=int, default=1200, help="渲染等待毫秒（默认 1200，等字体）")
     ap.add_argument("--nav-timeout", type=int, default=20000, help="页面加载超时毫秒（默认 20000，超时也继续）")
     ap.add_argument("--proxy", help="外网代理（默认读 https_proxy/http_proxy 环境变量，供 CDN/字体加载）")
+    ap.add_argument("--isolated", action="store_true", help="离线渲染 1–9 张指定尺寸的卡片，禁用脚本")
     ap.add_argument("--selftest", action="store_true", help="运行渲染自检")
     args = ap.parse_args()
 
@@ -189,6 +251,8 @@ def main() -> int:
         return asyncio.run(_selftest())
     if not args.html:
         ap.error("需要 --html（或 --selftest）")
+    if args.isolated and not args.all:
+        ap.error("--isolated 需要 --all")
     return asyncio.run(_render(args))
 
 

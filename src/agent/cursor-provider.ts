@@ -12,6 +12,7 @@ import {
   type StreamOptions,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { writingTurnTimeoutMs } from "../config.js";
 import { projectRoot, runtimeDirectory, nodeEntrypointArguments } from "../project-paths.js";
 import type { CursorCommand, CursorHostRequest, CursorHostResponse, CursorStreamOptions } from "./cursor-protocol.js";
 
@@ -26,6 +27,8 @@ export function cursorEnvironment(source: NodeJS.ProcessEnv = process.env, works
     NO_COLOR: "1",
     PI_CODING_AGENT_DIR: directory,
     PI_CURSOR_SYSTEM_CREDENTIALS: "0",
+    PI_CURSOR_STREAM_IDLE_TIMEOUT_MS: String(writingTurnTimeoutMs),
+    PI_CURSOR_RESUME_IDLE_TIMEOUT_MS: String(writingTurnTimeoutMs),
     PI_CURSOR_CACHE_DIR: path.join(directory, "cache"),
     PI_CURSOR_LIFECYCLE_LOG: path.join(directory, "lifecycle.jsonl"),
   };
@@ -161,7 +164,7 @@ export class CursorRuntime {
     const timer = setTimeout(() => {
       this.child?.send({ id, command: "abort" });
       fail(new Error("Cursor 模型调用超时，请检查网络或重试。"));
-    }, this.options.timeoutMs ?? 180_000);
+    }, this.options.timeoutMs ?? options?.timeoutMs ?? 180_000);
     if (options?.signal?.aborted) {
       abort();
       return events;

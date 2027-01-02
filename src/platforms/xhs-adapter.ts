@@ -1,4 +1,5 @@
-import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AppConfig } from "../config.js";
@@ -133,38 +134,62 @@ export async function renderXhsCards(
 
   const selector = options.selector?.trim() || ".card";
   const prefix = options.prefix?.trim() || "card";
+  const files = await renderCardImages(config, { htmlPath, dir, selector, prefix });
+  const imagePaths = files.map(name => path.join(dir, name));
+  const relativeUrls = files.map(
+    name => `/api/outputs/${encodeURIComponent(options.projectSlug)}/cards/${encodeURIComponent(name)}`,
+  );
+  return { htmlPath, imagePaths, relativeUrls };
+}
+
+export async function renderCreationXhsCards(
+  config: AppConfig,
+  options: { html: string; projectSlug: string },
+): Promise<string[]> {
+  const sourceDir = await mkdtemp(path.join(tmpdir(), "swingg-cards-"));
+  const projectDir = path.join(outputsDirectory, options.projectSlug);
+  const dir = path.join(projectDir, "cards");
+  try {
+    // Keep model-authored HTML outside the directory served by the local app.
+    const htmlPath = path.join(sourceDir, "cards.html");
+    await writeFile(htmlPath, options.html, "utf8");
+    const files = await renderCardImages(config, { htmlPath, dir, selector: ".card", prefix: "card", isolated: true });
+    return files.map(name => path.join(dir, name));
+  } catch (error) {
+    await rm(projectDir, { recursive: true, force: true });
+    throw error;
+  } finally {
+    await rm(sourceDir, { recursive: true, force: true });
+  }
+}
+
+async function renderCardImages(
+  config: AppConfig,
+  { htmlPath, dir, selector, prefix, isolated }: {
+    htmlPath: string; dir: string; selector: string; prefix: string; isolated?: boolean;
+  },
+): Promise<string[]> {
   const run = await runPythonScript(
     config,
     "render_card.py",
     [
-      "--html",
-      htmlPath,
-      "--out-dir",
-      dir,
-      "--all",
-      selector,
-      "--prefix",
-      prefix,
-      "--width",
-      "1080",
-      "--height",
-      "1440",
-      "--scale",
-      "2",
+      "--html", htmlPath,
+      "--out-dir", dir,
+      "--all", selector,
+      "--prefix", prefix,
+      "--width", "1080",
+      "--height", "1440",
+      "--scale", "2",
+      ...(isolated ? ["--isolated"] : []),
     ],
     { timeoutMs: 90_000 },
   );
   if (run.exitCode !== 0) {
-    throw new Error(`小红书卡片渲染失败：${run.stderr.trim() || run.stdout.trim()}`);
+    throw new Error(`小红书卡片渲染失败：${run.stderr.trim() || run.stdout.trim() || "请检查浏览器环境或简化版式。"}`);
   }
-  const files = (await readdir(dir))
-    .filter((name) => name.startsWith(`${prefix}_`) && name.endsWith(".png"))
+  return (await readdir(dir))
+    .filter(name => name.startsWith(`${prefix}_`) && name.endsWith(".png"))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  const imagePaths = files.map((name) => path.join(dir, name));
-  const relativeUrls = files.map(
-    (name) => `/api/outputs/${encodeURIComponent(options.projectSlug)}/cards/${encodeURIComponent(name)}`,
-  );
-  return { htmlPath, imagePaths, relativeUrls };
 }
 
 export async function publishXhsDraft(
